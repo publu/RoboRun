@@ -70,7 +70,11 @@ RETRYABLE = {'busy', 'robot_error', 'unavailable'}         # the same codes as a
 
 
 class BodyRobot:
-    """The body behind the local API: its adapters, the hosted API client and the moves."""
+    """The body behind the local API: its adapters, the hosted API client and the moves.
+
+    A body's base may handle some prompts itself (postures, say): base.prompt_action(prompt, stop) returns a one-line
+    summary when it did, or None to plan the prompt on the motion service as usual. It runs in the move's thread;
+    stop is the move's Stop event."""
 
     def __init__(self, profile_id, base, head, jobs=None, *, robot='robot', simulated=None, close=None):
         self.profile_id, self.profile = profile_id, profiles.load(profile_id)
@@ -152,6 +156,15 @@ class BodyRobot:
 
     def _run(self, rec, stop):
         try:
+            act = getattr(self.base, 'prompt_action', None)       # a body's own actions for some prompts (postures): run locally
+            if act is not None:
+                rec['stage'] = 'moving'
+                did = act(rec['prompt'], stop)
+                if did is not None:
+                    rec.update(summary=did, outcome=dict(status='done', did=did, remaining=[], missed=[]), status='done',
+                               stage='done', local=True)
+                    return
+                rec['stage'] = 'capturing'
             frame = self.head.frame()
             if stop.is_set():
                 raise BodyJobError('stopped', 'Stopped')
@@ -321,6 +334,8 @@ class _Tapped:
 def _message(rec):
     """What happened, in one line: what the body measured it did, and what is left or went wrong."""
     m, o = rec.get('moved') or {}, rec.get('outcome') or {}
+    if rec.get('local') and rec.get('status') == 'done':       # a body's own action (a posture): what it reported
+        return str(rec.get('summary') or 'Done')[:400] + '.'
     did = []
     if abs(m.get('turn_deg') or 0.) >= 3:
         did.append(f"turned {abs(m['turn_deg']):.0f}° {'left' if m['turn_deg'] > 0 else 'right'}")
@@ -437,6 +452,22 @@ def handler(robot):
                     return self._send(200, robot.describe())
                 if path in ('/v1/body/state', '/v1/robot'):
                     return self._send(200, robot.state())
+                if re.fullmatch('/internal/cameras/[a-z0-9_]{1,32}\\.mjpg', path):
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=frame')
+                    self.send_header('Cache-Control', 'no-store'); self.end_headers()
+                    if self.command == 'HEAD':
+                        return
+                    try:
+                        last = None
+                        while True:
+                            j = robot.head.frame()['jpeg']
+                            if j is not last:
+                                self.wfile.write(b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n' % len(j) + j + b'\r\n')
+                                self.wfile.flush(); last = j
+                            time.sleep(0.25)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
                 if path in ('/v1/body/frame.jpg', '/v1/cameras/head.jpg'):
                     return self._send(200, data=robot.head.frame()['jpeg'], ctype='image/jpeg')
                 if path == '/v1/body/model':
