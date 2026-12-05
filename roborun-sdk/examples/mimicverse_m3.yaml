@@ -1,0 +1,22 @@
+# MimicVerse M3 humanoid (0.3 m tall): walking is MimicVerse's own locomotion controller, driven by mimicverse_m3.py.
+label: MimicVerse M3
+maker: MimicVerse
+description: A 0.3 m humanoid; walks on all fours (gorilla) or upright with MimicVerse's locomotion policies.
+kind: humanoid
+base: legged
+arms: 2
+head_dof: 0
+limits:
+  vx_m_s: [0, 0.2]
+  vy_m_s: [0, 0]
+  vyaw_rad_s: [-0.3, 0.3]
+camera:
+  size_px: [640, 360]
+  hfov_deg: 100
+  eye_height_m: 0.33
+  pitch_rad: 0.0
+  lens: a wide head camera on a 0.3 m tall humanoid robot
+footprint_m: 0.15
+motion:
+  deadman_s: 0.4
+  command_hz: 50
