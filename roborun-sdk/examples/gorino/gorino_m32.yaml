@@ -1,0 +1,23 @@
+label: Gorino M3.2 MuJoCo
+maker: MimicVerse
+description: Free-base M3.2 simulation with a resident locomotion policy and VLM task controller.
+kind: humanoid
+base: legged
+arms: 2
+head_dof: 2
+limits:
+  vx_m_s: [-0.12, 0.12]
+  vy_m_s: [-0.03, 0.03]
+  vyaw_rad_s: [-0.4, 0.4]
+  head_pitch_rad: [-0.52, 0.52]
+  head_yaw_rad: [-0.52, 0.52]
+camera:
+  size_px: [640, 480]
+  hfov_deg: 96.42
+  eye_height_m: 0.30
+  pitch_rad: 0.35
+  lens: calibrated simulated egocentric RGB-D camera
+footprint_m: 0.15
+motion:
+  deadman_s: 0.4
+  command_hz: 50

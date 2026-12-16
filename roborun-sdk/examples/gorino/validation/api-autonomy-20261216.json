@@ -1,0 +1,428 @@
+{
+  "goal": "Autonomous VLM tasks through RoboRun API with resident Gorino policies",
+  "runs": [
+    {
+      "label": "standalone_blue",
+      "simulated_seconds": 306.63999999979364,
+      "physics_ticks": 15332,
+      "achieved_hz": 49.934800257565435,
+      "late_ticks_over_20ms": 11,
+      "maximum_lateness_ms": 71.66641019284725,
+      "maximum_tilt_rad": 0.08128735215304125,
+      "nonfoot_contact_ticks": 0,
+      "fallen": false,
+      "task": {
+        "id": "mv-e74455a40f31",
+        "prompt": "Find the blue ground marker in your head camera, walk close to it, then wave with your left arm. Check what happened and stop.",
+        "mode": "run",
+        "status": "done",
+        "stage": "done",
+        "created_at": 1797442364.3626618,
+        "moves": 3,
+        "message": "The blue marker is close below the head camera. Navigation and the left-arm gesture completed with measured feedback and stable support.",
+        "autonomous": true,
+        "planner": "external-vlm-relay",
+        "outcome": {
+          "status": "done",
+          "message": "The blue marker is close below the head camera. Navigation and the left-arm gesture completed with measured feedback and stable support."
+        },
+        "final_stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.0003058134404699762,
+          "maximum_joint_speed_rad_s": 0.04476479179014406
+        },
+        "finished_at": 1797442526.629169,
+        "actions": [
+          {
+            "observation_id": 2,
+            "action": {
+              "name": "navigate_pixel",
+              "arguments": {
+                "x": 0.79,
+                "y": 0.79,
+                "observation_id": 2,
+                "duration_s": 4
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true,
+              "distance_to_target_m": 0.11799016415073592
+            },
+            "simulation_time_s": 34.199999999999044,
+            "maximum_joint_speed_rad_s": 0.10107936569961434,
+            "tilt_rad": 0.0067842391577546835
+          },
+          {
+            "observation_id": 3,
+            "action": {
+              "name": "look_direction",
+              "arguments": {
+                "pitch_rad": 0.3,
+                "yaw_rad": 0,
+                "roll_rad": 0
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true
+            },
+            "simulation_time_s": 83.23999999999678,
+            "maximum_joint_speed_rad_s": 0.00014558198724747747,
+            "tilt_rad": 0.0010413316243885504
+          },
+          {
+            "observation_id": 4,
+            "action": {
+              "name": "gesture",
+              "arguments": {
+                "side": "left",
+                "duration_s": 4
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true
+            },
+            "simulation_time_s": 163.11999999992415,
+            "maximum_joint_speed_rad_s": 0.2835891656003878,
+            "tilt_rad": 0.013153486722979309
+          }
+        ]
+      },
+      "http_observations": 6,
+      "http_actions": 7,
+      "stream_received": false,
+      "model": "current conversation VLM over explicit local inference transport; no scripted planner",
+      "gesture_measured_shoulder_pitch_excursion_rad": 0.9774849445320537,
+      "trace_sha256": {
+        "physics.jsonl": "32d17841c8af2dff5b3b5bea1cd9e6671f4c94e71b42a5beeea397087aaa8e36",
+        "timing.jsonl": "c9b6320c96a94146102efa14f35d35636d18b6a793658ba3b4c3535f7ae503b4",
+        "http.jsonl": "da8641153a37f1552ec126dee357aea4559bfe086e3f3beef785a7c7b0cabc2e"
+      }
+    },
+    {
+      "label": "native_body_api_blue",
+      "simulated_seconds": 256.07999999983963,
+      "physics_ticks": 12804,
+      "achieved_hz": 49.96535267548348,
+      "late_ticks_over_20ms": 6,
+      "maximum_lateness_ms": 51.416254602372646,
+      "maximum_tilt_rad": 0.08271462379799463,
+      "nonfoot_contact_ticks": 0,
+      "fallen": false,
+      "task": {
+        "id": "mv-34de002be229",
+        "prompt": "Approach the blue floor marker, check it with your head camera, wave left, then stop.",
+        "mode": "run",
+        "status": "done",
+        "stage": "done",
+        "created_at": 1797442726.4064362,
+        "moves": 3,
+        "message": "The blue ground marker is immediately below the head camera after approach. The left-arm gesture completed with stable measured joint feedback.",
+        "autonomous": true,
+        "planner": "external-vlm-relay",
+        "outcome": {
+          "status": "done",
+          "message": "The blue ground marker is immediately below the head camera after approach. The left-arm gesture completed with stable measured joint feedback."
+        },
+        "final_stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.0003434583350401263,
+          "maximum_joint_speed_rad_s": 0.04530638240502728
+        },
+        "finished_at": 1797442903.932068,
+        "actions": [
+          {
+            "observation_id": 2,
+            "action": {
+              "name": "navigate_pixel",
+              "arguments": {
+                "x": 0.79,
+                "y": 0.79,
+                "observation_id": 2,
+                "duration_s": 4
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true,
+              "distance_to_target_m": 0.11851922959175502
+            },
+            "simulation_time_s": 60.58000000001254,
+            "maximum_joint_speed_rad_s": 0.06761433538407755,
+            "tilt_rad": 0.0016184194468264095
+          },
+          {
+            "observation_id": 3,
+            "action": {
+              "name": "look_direction",
+              "arguments": {
+                "pitch_rad": 0.3,
+                "yaw_rad": 0,
+                "roll_rad": 0
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true
+            },
+            "simulation_time_s": 147.91999999993797,
+            "maximum_joint_speed_rad_s": 4.8692577082100816e-05,
+            "tilt_rad": 0.0019424584273496053
+          },
+          {
+            "observation_id": 4,
+            "action": {
+              "name": "gesture",
+              "arguments": {
+                "side": "left",
+                "duration_s": 4
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true
+            },
+            "simulation_time_s": 165.39999999992207,
+            "maximum_joint_speed_rad_s": 0.2756601354715227,
+            "tilt_rad": 0.012949555658994137
+          }
+        ]
+      },
+      "http_observations": 4,
+      "http_actions": 4,
+      "stream_received": true,
+      "model": "current conversation VLM over explicit local inference transport; no scripted planner",
+      "gesture_measured_shoulder_pitch_excursion_rad": 0.9775563075811637,
+      "trace_sha256": {
+        "physics.jsonl": "678ea7ad10757e858ad6cffbbf6e3a645ecb27e06815afbe0c6ef4771292f9c9",
+        "timing.jsonl": "b916768656cc66e5ba8de77372bfa1c23d5d240f529a7f16055a19a047b61c0c",
+        "http.jsonl": "26cf771abfd582a654b3bfb85bb3cb5dcecbf2e2a6b4b6c63564986651b0dafa"
+      }
+    },
+    {
+      "label": "sdk_cli_red",
+      "simulated_seconds": 251.71999999984357,
+      "physics_ticks": 12586,
+      "achieved_hz": 49.96609391777996,
+      "late_ticks_over_20ms": 5,
+      "maximum_lateness_ms": 45.50906736403704,
+      "maximum_tilt_rad": 0.0910960151733695,
+      "nonfoot_contact_ticks": 0,
+      "fallen": false,
+      "task": {
+        "id": "mv-79912be60e03",
+        "prompt": "Find and approach the red floor marker using your head camera, look down to check, then wave right and stop.",
+        "mode": "run",
+        "status": "done",
+        "stage": "done",
+        "created_at": 1797443141.7462258,
+        "moves": 3,
+        "message": "The red marker is immediately below the head camera. The right-arm gesture completed with stable measured feedback.",
+        "autonomous": true,
+        "planner": "external-vlm-relay",
+        "outcome": {
+          "status": "done",
+          "message": "The red marker is immediately below the head camera. The right-arm gesture completed with stable measured feedback."
+        },
+        "final_stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00034852164349035553,
+          "maximum_joint_speed_rad_s": 0.04512143569690466
+        },
+        "finished_at": 1797443305.285231,
+        "actions": [
+          {
+            "observation_id": 2,
+            "action": {
+              "name": "navigate_pixel",
+              "arguments": {
+                "x": 0.403,
+                "y": 0.688,
+                "observation_id": 2,
+                "duration_s": 4
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true,
+              "distance_to_target_m": 0.11130541439520149
+            },
+            "simulation_time_s": 57.520000000010974,
+            "maximum_joint_speed_rad_s": 0.03128255966023943,
+            "tilt_rad": 0.0033802193494588332
+          },
+          {
+            "observation_id": 3,
+            "action": {
+              "name": "look_direction",
+              "arguments": {
+                "pitch_rad": 0.3,
+                "yaw_rad": 0,
+                "roll_rad": 0
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true
+            },
+            "simulation_time_s": 111.53999999997104,
+            "maximum_joint_speed_rad_s": 0.00016001251033122467,
+            "tilt_rad": 0.0011207742161175483
+          },
+          {
+            "observation_id": 4,
+            "action": {
+              "name": "gesture",
+              "arguments": {
+                "side": "right",
+                "duration_s": 4
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true
+            },
+            "simulation_time_s": 152.3999999999339,
+            "maximum_joint_speed_rad_s": 0.060941031933920205,
+            "tilt_rad": 0.019328474863000055
+          }
+        ]
+      },
+      "http_observations": 4,
+      "http_actions": 4,
+      "stream_received": true,
+      "model": "current conversation VLM over explicit local inference transport; no scripted planner",
+      "gesture_measured_shoulder_pitch_excursion_rad": 0.9363911192131902,
+      "trace_sha256": {
+        "physics.jsonl": "5f09f532a9154475815f6a8c96d4416658633c3840b6e2405672d896fe123c96",
+        "timing.jsonl": "3fe49729a8011e62ebe69ee0b49d3b845058fa045cec0236850b9390af481fe6",
+        "http.jsonl": "565fdaae9a7c1a79e8b0161271d94e59705bad6face67626b412e8d967231c39"
+      }
+    }
+  ],
+  "stop_during_inference": {
+    "policy_time_during_inference_s": 0.27999999999974534,
+    "stop": {
+      "stopped": true,
+      "source": "api",
+      "move": "mv-612f49bee444",
+      "stopped_tasks": [
+        "mv-612f49bee444"
+      ],
+      "state": "stopped",
+      "confirmed": true,
+      "message": "Stopped: the body is at rest and the head holds"
+    },
+    "task": {
+      "id": "mv-612f49bee444",
+      "prompt": "Wait for a fresh visual decision",
+      "mode": "run",
+      "status": "stopped",
+      "stage": "stopped",
+      "created_at": 1797442585.270284,
+      "moves": 0,
+      "message": "Inference cancelled or task deadline reached",
+      "autonomous": true,
+      "planner": "external-vlm-relay",
+      "error": {
+        "code": "stopped",
+        "message": "Inference cancelled or task deadline reached"
+      },
+      "final_stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0003484850086770995,
+        "maximum_joint_speed_rad_s": 0.0453796940003056
+      },
+      "finished_at": 1797442585.704148,
+      "actions": []
+    }
+  },
+  "stop_during_action": {
+    "stop": {
+      "stopped": true,
+      "source": "api",
+      "move": "mv-b11c87fe0e4c",
+      "stopped_tasks": [
+        "mv-b11c87fe0e4c"
+      ],
+      "state": "stopped",
+      "confirmed": true,
+      "message": "Stopped: the body is at rest and the head holds"
+    },
+    "stop_roundtrip_s": 0.9692280823364854,
+    "task": {
+      "id": "mv-b11c87fe0e4c",
+      "prompt": "Walk slowly for two seconds, then check your camera.",
+      "mode": "run",
+      "status": "stopped",
+      "stage": "stopped",
+      "created_at": 1797442614.287152,
+      "moves": 1,
+      "message": "Body action ended stopped",
+      "autonomous": true,
+      "planner": "external-vlm-relay",
+      "error": {
+        "code": "stopped",
+        "message": "Body action ended stopped"
+      },
+      "final_stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0012626864647899895,
+        "maximum_joint_speed_rad_s": 0.04397242728417254
+      },
+      "finished_at": 1797442615.7846332,
+      "actions": [
+        {
+          "observation_id": 7,
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0.08,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "stopped",
+            "settled": true,
+            "measured_in_simulation": true
+          },
+          "simulation_time_s": 264.0399999998324,
+          "maximum_joint_speed_rad_s": 0.030696521858071472,
+          "tilt_rad": 0.0018187968353731343
+        }
+      ]
+    }
+  },
+  "tests": "164 targeted checks across runs: 8 native API/autonomy + 38 Gorino + 118 existing builder/custom-body. Full 163 suite passed; final added resident-policy/image-expiry test checked separately.",
+  "physical_robot": false,
+  "external_responses_account_tested": false,
+  "policy_weights_changed": false,
+  "policy_integration_fixed": true,
+  "native_entrypoint": "roborun_sdk.cli body serve, isolated ROBORUN_HOME, gorino.runtime:GorinoBody, gorino_m32 profile, native Robot.run() and SSE",
+  "artifacts": "api-autonomy-first/, api-autonomy-native/, api-autonomy-cli/ under local workspace/gorino/artifacts; raw traces preserved",
+  "checkpoint_sha256": "418ef055f9ee1bd173a6032c4c4024ab49922dd605dcd93ce0b48e46366071ce",
+  "walking_actor_sha256": "d8452647fdd173f9fecff89b02cdfbf81958a680181c285811cc6e5e41cdee4b"
+}

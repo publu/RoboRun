@@ -5,6 +5,77 @@ Both tracks now run on the actual M3.2 model in **free-base MuJoCo dynamics**: g
 This extends Pablo's `mimicverse-m3` integration ([PR #3](https://github.com/publu/RoboRun/pull/3)).
 See [validation, including failed experiments](VALIDATION.md).
 
+## Autonomous tasks through RoboRun's API
+
+This is the primary autonomy path. RoboRun hosts the VLM loop and a separate, resident 50 Hz
+locomotion/diffusion controller. `POST /v1/tasks` accepts the goal once; the robot then observes,
+asks the VLM, executes one bounded policy action, reads feedback and repeats. The policy keeps
+balancing during inference. Task completion waits for measured Stop.
+
+With your Responses provider configured (`OPENAI_API_KEY`, optional `OPENAI_BASE_URL`):
+
+```sh
+.venv-gorino/bin/python -m gorino.api --assets gorino-data/assets \
+  --checkpoint gorino-data/arm-diffusion.pt --out gorino-data/api-run --model gpt-6.1-sol
+```
+
+Use the normal client from another process:
+
+```python
+from roborun_sdk.client import Robot
+
+bot = Robot(api="http://127.0.0.1:8120")
+result = bot.run("Find the blue floor marker, approach it, check, then wave left and stop.", timeout=300)
+print(result["status"], result["message"], result["final_stop"])
+```
+
+The same task API is available when the body loads through normal RoboRun startup. Install
+`gorino/gorino_m32.yaml` into your selected `ROBORUN_HOME/bodies/`, and configure `robot.yaml`:
+
+```yaml
+body:
+  adapter: gorino.runtime:GorinoBody
+  assets: /absolute/path/to/assets
+  checkpoint: /absolute/path/to/arm-diffusion.pt
+  vlm_model: gpt-6.1-sol
+  # Optional provider endpoint and credential file, also usable with systemd:
+  # vlm_base_url: https://your-provider.example/v1
+  # vlm_key_file: /absolute/path/to/provider.key
+  record_dir: /absolute/path/to/a/new/run-directory
+```
+
+Then `roborun up --profile gorino_m32` loads the same controller and enables native VLM tasks.
+This custom body explicitly reports **simulation**. Its policy and assets stay in the bot process;
+the VLM receives only the current protected image, state, action history and advertised tools.
+The SDK source and `examples/` must be on `PYTHONPATH` as in Setup below.
+
+For the existing physical M3 FIFO adapter, `M3Body` also accepts `vlm_model`, `vlm_base_url` and
+`vlm_key_file` in its body configuration. This calls its existing locomotion/posture policies.
+It refuses drive when that policy is absent. Its estimated odometry still cannot confirm physical
+Stop; no hardware-policy qualification or replacement weights are claimed.
+
+| API | Behavior |
+| --- | --- |
+| `POST /v1/tasks` | Start one autonomous goal; 409 while another task owns the body |
+| `GET /v1/tasks/{id}` and `/live` | Task stage, action history, outcome and final measured Stop; SSE works with `Robot.run()` |
+| `POST /v1/tasks/{id}/stop` or `/v1/stop` | Cancel pending inference and interrupt motion; late model replies cannot resume it |
+| `GET /v1/body/observation` | Fresh face-protected image, observation ID and proprioception |
+| `POST /v1/body/action` | Bounded policy action; requires the running task's `X-Roborun-Task` ownership |
+| `GET /v1/body` | Discover configured VLM backend and action capabilities |
+
+The default backend calls Responses automatically inside the runtime. An explicit `--planner relay`
+or native `body.autonomy.backend: relay` instead connects an existing VLM over local inference
+requests: read `GET /v1/autonomy/inference`, then POST one `{name, arguments}` response to
+`/v1/autonomy/inference/{request_id}`. This is model transport, not a scripted planner or fallback.
+The calling conversation exercised actual vision decisions through this transport. Separate provider
+account access remains untested; no hosted API key is bundled or silently reused.
+
+The API records physics, deadlines, HTTP events, task results and a video in the selected run directory.
+The defaults bound each task to 600 seconds / 60 VLM turns, each walking command to two seconds,
+pixel navigation to four seconds and gestures to six seconds. Camera selections expire after 60 seconds or intervening motion. Invalid/stale actions return errors;
+policy failure, exhausted budgets or inference failure stop the task. API task completion does not
+mean the VLM can perform capabilities absent from the action interface.
+
 | Track | Working simulation path | Current boundary |
 | --- | --- | --- |
 | Conversational autonomy | Egocentric RGB-D → image-selected ground target → walking/gesture tools → measured Stop; this conversation completed an adaptive blue/red target episode | Hosted provider and microphone round trip have not been run; the separate benchmark uses a fixed sequence |

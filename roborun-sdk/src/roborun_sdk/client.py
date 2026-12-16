@@ -12,8 +12,8 @@ Every call raises RobotError(status, code, message, retryable) when the robot re
 with status 0) when nothing answers at the address: Roborun is not running, start it with `roborun up`. `retryable` says
 whether the same call may work later (another task is running, a camera has no fresh frame) or the request must change.
 
-The same calls work on an arm profile and on a humanoid profile where the robot offers them; `start`/`run` are for arm
-profiles (a humanoid moves with POST /v1/body/move, `Robot.body_move`).
+The same calls work on an arm profile and on a humanoid profile where the robot offers them. On a body with its resident
+VLM enabled, `start`/`run` execute the autonomous task loop; `body_move` remains the one-move interface.
 """
 from __future__ import annotations
 
@@ -247,6 +247,13 @@ class Robot:
         pose, depth availability and planning readiness per camera."""
         return self.call('GET', '/v1/cameras')
 
+    def body_observation(self) -> Dict[str, Any]:
+        """A resident VLM body's fresh head image (jpeg_base64), observation ID and measured state.
+
+        The body API applies face protection before returning this planner observation.
+        """
+        return self.call('GET', '/v1/body/observation')
+
     def frame(self, camera: Camera = 'top', blur: bool = True) -> bytes:
         """The newest JPEG from a camera (top, left, right; head on a humanoid). blur=True (the default) covers faces, so the
         image may leave this computer, for example to an LLM. blur=False gives the sharp frame for use on this computer.
@@ -255,7 +262,7 @@ class Robot:
             return self._bytes('/v1/cameras/head.jpg')
         return self._bytes(f'/v1/cameras/{urllib.parse.quote(camera)}.jpg' + ('' if blur else '?blur=0'))
 
-    # ------------------------------------------------------------------------------------------------ tasks (arm profiles)
+    # ------------------------------------------------------------------------------------------------ tasks (arms or a resident VLM body)
     def start(self, prompt: str, mode: Mode = 'run', arm: Optional[Arm] = None, camera: Optional[TaskCamera] = None,
               marks: Optional[Marks] = None) -> Task:
         """Start a task and return at once (status running). mode='preview' plans the motion; nothing moves.

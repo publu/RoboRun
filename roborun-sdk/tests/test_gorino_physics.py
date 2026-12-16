@@ -156,3 +156,21 @@ def test_mimic_cli_rejects_absent_person_after_saving_receipt(robot, tmp_path):
     assert result.returncode == 1, result.stderr
     assert receipt['valid_reference_ticks'] == 0
     assert receipt['finite'] and not receipt['fallen']
+
+
+def test_resident_policy_advances_while_inference_waits_and_expires_images(robot):
+    import threading
+    import time
+    from gorino.runtime import Runtime
+    runtime = Runtime(os.environ['GORINO_TEST_ASSETS'], max_observation_age_s=.01)
+    try:
+        observation = runtime.observe()
+        time.sleep(.08)
+        assert runtime.snapshot['t'] - observation['simulation_time_s'] >= .04
+        args = dict(x=.79,y=.79,observation_id=observation['observation_id'],duration_s=.02)
+        with pytest.raises(ValueError,match='expired'):
+            runtime.perform('navigate_pixel',args,threading.Event())
+        assert runtime.perform('halt',{})['confirmed']
+        assert not runtime.failure and not runtime.snapshot['fallen']
+    finally:
+        runtime.close()

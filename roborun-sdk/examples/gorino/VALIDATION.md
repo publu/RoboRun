@@ -3,6 +3,45 @@
 This is a simulation/software milestone. No physical Gorino, live camera or microphone was used.
 The calling conversation supplied one visual tool episode; an external provider-agent round trip is untested.
 
+## Current: native RoboRun API autonomy
+
+The requested acceptance boundary is now the robot API, not direct calls to the simulation adapter.
+The [API autonomy receipt](validation/api-autonomy-20261216.json) records three actual VLM-led tasks:
+
+- The robot's resident task worker called the head-observation and bounded-action HTTP routes, using
+  this conversation as the real VLM over an explicitly configured inference relay. No scripted model
+  or fixed action planner supplied these decisions. Default Responses/Sol inference is implemented
+  in-process; external provider-account access has not been tested.
+- Two blue-marker tasks completed approach, downward visual checking, left-arm gesture and measured
+  Stop through the API. One used the standard client task event stream.
+- A red-marker task ran through **`roborun_sdk.cli body serve`**, the normal custom-body loader,
+  `gorino_m32`, and **`Robot.run()`**. It completed red approach, downward checking, right-arm gesture
+  and measured Stop. The selected depth target ended 0.1113 m away; final base speed was 0.000349 m/s
+  and maximum joint speed 0.0451 rad/s. The native API correctly reported simulation.
+- Continuous resident policies advanced for 306.64 / 256.08 / 251.72 simulated seconds at
+  49.93 / 49.97 / 49.97 Hz, including deliberately long VLM waits. All three had zero falls and
+  non-foot contacts; max tilt was 0.0911 rad. These are best-effort wall-clock rates, with occasional
+  missed deadlines preserved in the receipt, not hard real-time guarantees.
+- Stop while the VLM waited cancelled inference; physics advanced 0.28 s across a 0.25 s host wait.
+  Stop during a two-second walking action confirmed in **0.969 s**. Ended task leases expire, stale
+  model replies are rejected, and queued actions cannot resume an ended task.
+- **164 targeted checks passed across runs**: eight native API/autonomy tests, 38 Gorino tests and 118 existing
+  builder/custom-body checks. The standard `Robot.run()` stream, delayed Stop completion, policy
+  failure, cancellation/deadline handling, model-request image payload and ownership are covered.
+  A real-model regression separately checks that physics advances during inference wait and expired
+  image selections are refused. Scripted planners in unit tests are explicitly test doubles, separate from the actual VLM runs.
+
+The fixed policy integration includes one policy owner thread, continued balance during inference,
+serialized bounded actions, measured Stop before terminal task status, cancellation after HTTP/model
+failure, fail-closed image protection, explicit simulated custom-body metadata and normal startup
+without requiring the separate motion-planning service. The physical M3 adapter exposes its existing
+walking/posture policies and refuses drive when its locomotion controller/FIFO are absent.
+
+Walking weights were not replaced or retrained in this API integration. The released walking actor
+and trained arm residual DDPM remain the policies. No physical robot, microphone or external Sol
+account was tested. The physical FIFO adapter's estimated odometry still cannot qualify measured Stop;
+that limit is reported rather than turned into successful physical completion.
+
 ## Current extension: head-camera tools, causal tracking and guarded foot placement
 
 [Machine-readable receipt](validation/interaction-and-contact-20261216.json) records:

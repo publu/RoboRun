@@ -73,6 +73,8 @@ class Keys:
 
 class M3Base(BaseAdapter):
     kind = 'legged'
+    def policy_ready(self):
+        return _controller_running() and os.path.exists(FIFO)
     def __init__(self, keys, limits, deadman_s=0.4):
         self.k, self.limits, self.deadman_s = keys, limits, deadman_s
         self.lock = threading.Lock()
@@ -234,9 +236,13 @@ class M3Head(HeadAdapter):
 
 class M3Body:
     profile = 'mimicverse_m3'
-    def __init__(self, profile):
+    def __init__(self, profile, vlm_model=None, vlm_base_url=None, vlm_key_file=None):
         self.keys = Keys()
         self.base = M3Base(self.keys, profile['robot']['limits'], profile.get('motion', {}).get('deadman_s', 0.4))
         self.head = M3Head(profile['camera'], Camera())
+        if vlm_model:
+            self.base.autonomy_config = dict(model=vlm_model)
+            if vlm_base_url: self.base.autonomy_config['base_url'] = vlm_base_url
+            if vlm_key_file: self.base.autonomy_config['key_file'] = vlm_key_file
     def close(self):
         self.base.stop()
