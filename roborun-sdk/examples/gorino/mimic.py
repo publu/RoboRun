@@ -33,15 +33,24 @@ def frames(source, seconds):
         finally:
             camera.close()
     else:
-        camera = cv2.VideoCapture(int(source[7:]) if source.startswith('camera:') else source)
+        live = source.startswith('camera:')
+        camera = cv2.VideoCapture(int(source[7:]) if live else source)
         try:
             if not camera.isOpened():
                 raise RuntimeError(f'Cannot open {source}')
+            fps = camera.get(cv2.CAP_PROP_FPS)
+            if not live and (not np.isfinite(fps) or fps <= 0):
+                raise ValueError('Recorded video must provide a valid frame rate')
+            index = 0
             while time.monotonic() < end:
                 ok, bgr = camera.read()
                 if not ok:
                     break
-                yield cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), time.monotonic()
+                timestamp = time.monotonic() if live else index / fps
+                if not live and timestamp >= seconds:
+                    break
+                yield cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), timestamp
+                index += 1
         finally:
             camera.release()
 

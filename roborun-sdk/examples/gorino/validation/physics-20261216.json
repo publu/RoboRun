@@ -1,0 +1,40 @@
+{
+  "task_complete": true,
+  "task_simulated_seconds": 11.720000000000432,
+  "maximum_task_tilt_rad": 0.07295950852174014,
+  "nonfoot_contact_ticks": 0,
+  "unpowered_falls": true,
+  "unpowered_time_s": 0.6600000000000005,
+  "diffusion_ticks": 586,
+  "projected_arm_channels": 6231,
+  "checkpoint_sha256": "418ef055f9ee1bd173a6032c4c4024ab49922dd605dcd93ce0b48e46366071ce",
+  "mimic": {
+    "source": "video_pose_inference",
+    "source_frames": 65,
+    "resampling": "linear landmarks on 50 Hz simulation clock",
+    "ticks": 641,
+    "valid_reference_ticks": 631,
+    "simulated_seconds": 12.820000000000604,
+    "fallen": false,
+    "finite": true,
+    "max_tilt_rad": 0.04294840609100605,
+    "max_foot_drift_m": 0.0005119802990925526,
+    "root_height_range_m": [
+      0.21034531901598563,
+      0.2449715106817788
+    ],
+    "root_height_tracking_rmse_m": 0.009627653757496137,
+    "joint_reference_rmse_rad": 0.12030779834845608,
+    "nonfoot_contact_ticks": 0,
+    "peak_requested_torque_nm": 0.27167957906477713,
+    "saturated_substeps": 0,
+    "clearance_substeps": 0,
+    "diffusion_arm_ticks": 631,
+    "seed": 0,
+    "physical_hardware": false,
+    "head_fixed": true,
+    "control": "direct torque inverse dynamics; no servo backlash model; both feet in initial stance"
+  },
+  "video_sha256": "ea9151e447b301985d5d65666551ef863b369a2e0f3a71ddd58abef2e722f96a",
+  "pose_model_sha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+}

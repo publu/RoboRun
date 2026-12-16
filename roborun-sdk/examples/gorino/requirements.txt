@@ -5,5 +5,11 @@ mediapipe==0.10.21
 opencv-contrib-python==4.11.0.86
 openai==2.8.1
 Pillow>=10
-mujoco>=3.17
+mujoco==4.1.0
+onnxruntime==1.20.1
+protobuf>=4.25.3,<5
+# MediaPipe declares these; pin a NumPy-1-compatible pair for a fresh full install.
+jax==0.4.38
+jaxlib==0.4.38
+sounddevice>=0.5,<0.6
 pytest>=8
