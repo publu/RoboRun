@@ -1,0 +1,9 @@
+# Python 3.12; keep MediaPipe/OpenCV/NumPy on a mutually compatible wheel set.
+numpy==1.26.4
+torch==2.6.0
+mediapipe==0.10.21
+opencv-contrib-python==4.11.0.86
+openai==2.8.1
+Pillow>=10
+mujoco>=3.17
+pytest>=8

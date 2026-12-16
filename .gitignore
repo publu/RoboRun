@@ -23,3 +23,5 @@ htmlcov/
 token
 *.token
 .roborun/
+.venv-gorino/
+gorino-data/

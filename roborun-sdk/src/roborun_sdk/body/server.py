@@ -135,12 +135,13 @@ class BodyRobot:
     # ------------------------------------------------------------------------------------------------ moving
     def move(self, prompt, duration_s=4):
         """Starts a move in the background. (202, record) or (code, error)."""
-        if self.jobs is None:
-            return 503, dict(error=dict(code='no_motion_service', message='This robot has no motion service key'))
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
             return 400, dict(error=dict(code='invalid', message='prompt: what the robot should do, up to 4000 characters'))
         if duration_s not in (2, 3, 4, 6, 8):
             return 400, dict(error=dict(code='invalid', message='duration_s: 2, 3, 4, 6 or 8'))
+        local = getattr(self.base, 'supports_prompt', lambda prompt: False)(prompt)
+        if self.jobs is None and not local:
+            return 503, dict(error=dict(code='no_motion_service', message='This prompt needs a motion service key'))
         with self.lock:
             if self.current is not None:
                 return 409, dict(error=dict(code='busy', message='A task is running: wait for it, or Stop it'))
@@ -156,15 +157,21 @@ class BodyRobot:
 
     def _run(self, rec, stop):
         try:
+            if stop.is_set():
+                raise BodyJobError('stopped', 'Stopped')
             act = getattr(self.base, 'prompt_action', None)       # a body's own actions for some prompts (postures): run locally
             if act is not None:
                 rec['stage'] = 'moving'
                 did = act(rec['prompt'], stop)
+                if stop.is_set():
+                    raise BodyJobError('stopped', 'Stopped')
                 if did is not None:
                     rec.update(summary=did, outcome=dict(status='done', did=did, remaining=[], missed=[]), status='done',
                                stage='done', local=True)
                     return
                 rec['stage'] = 'capturing'
+            if self.jobs is None:
+                raise BodyJobError('no_motion_service', 'This prompt needs a motion service key')
             frame = self.head.frame()
             if stop.is_set():
                 raise BodyJobError('stopped', 'Stopped')
@@ -284,7 +291,7 @@ class BodyRobot:
         return out
 
     def stop_status(self):
-        """(status, body): is the body at rest? stopped (confirmed), stopping (a move still ends), running, or moving."""
+        """(status, body): stopped (confirmed), stopping/running, or unknown (only estimated feedback)."""
         cur = self.current
         try:
             st = self.base.state()
@@ -301,6 +308,8 @@ class BodyRobot:
             state, message = 'running', 'A move is running'
         elif moving:
             state, message = 'stopping', 'The base is braking'
+        elif st.get('estimated'):
+            state, message = 'unknown', 'Stop sent; measured feedback is unavailable'
         else:
             state, message = 'stopped', 'The body is at rest'
         return 200, dict(state=state, confirmed=state == 'stopped', task=task, base_speed_m_s=round(speed, 3),

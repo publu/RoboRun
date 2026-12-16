@@ -18,3 +18,5 @@ each extension point; `roborun new my-robot` writes a starter project with a dri
 Run them with `roborun python FILE`: Roborun's own Python, where `roborun_sdk` is installed. `roborun docs --examples DIR`
 copies them out of an installed Roborun.
 
+Experimental Gorino autonomy and human mimicry (source checkout):
+[run guide](https://github.com/publu/RoboRun/tree/codex/gorino-dual-track-20261216/roborun-sdk/examples/gorino).

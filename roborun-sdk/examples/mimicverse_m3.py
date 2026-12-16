@@ -17,6 +17,7 @@ M3_GETUP_CMD, M3_JPEG_Q (default 50).
 from __future__ import annotations
 import math, os, queue, re, subprocess, threading, time
 from roborun_sdk.body import BaseAdapter, HeadAdapter
+from roborun_sdk.body.jobs import BodyJobError
 
 FIFO = os.path.expanduser(os.environ.get('M3_KEYS_FIFO', '~/loco.keys'))
 CAMERA = os.environ.get('M3_CAMERA', '/dev/video11')
@@ -110,10 +111,15 @@ class M3Base(BaseAdapter):
                     self._advance(); self.k.send('x'); self.nv = self.nw = 0
     # ---- posture prompts (MimicVerse modes), called by the local API before any hosted move
     def prompt_action(self, prompt, stop):
+        if stop.is_set():
+            raise BodyJobError('stopped', 'Stopped before the posture command')
         for name, rx in POSTURES:
             if rx.match(prompt or ''):
                 return getattr(self, '_' + name)(stop)
         return None
+    def supports_prompt(self, prompt):
+        """Offline routing only: no controller I/O or motion."""
+        return any(rx.fullmatch(prompt or '') for _, rx in POSTURES)
     def _bringup(self, stop):
         """Lying -> MimicVerse's controller running in gorilla, by M3_GETUP_CMD."""
         if not GETUP_CMD:
@@ -123,25 +129,35 @@ class M3Base(BaseAdapter):
         while p.poll() is None:
             if stop.is_set() or time.monotonic() > end:
                 p.terminate()
-                raise RuntimeError('Get-up stopped' if stop.is_set() else 'Get-up took too long')
+                if stop.is_set():
+                    raise BodyJobError('stopped', 'Get-up stopped')
+                raise RuntimeError('Get-up took too long')
             time.sleep(0.5)
         if p.returncode != 0 or not _controller_running():
             raise RuntimeError(f'Get-up did not leave the controller running (exit {p.returncode})')
         self.mode = 'gorilla'
     def _mode_key(self, key, mode, stop, wait_s):
+        if stop.is_set():
+            raise BodyJobError('stopped', 'Stopped before switching posture')
         pos = _loco_size()
-        self.k.send('x' + key)
-        end, out = time.monotonic() + wait_s, ''
-        while time.monotonic() < end and not stop.is_set():
-            time.sleep(0.5)
-            more, pos = _loco_tail(pos); out += more
-            if 'Torque disabled' in out or 'Traceback' in out or not _controller_running():
-                self.mode = None
-                raise RuntimeError(f'MimicVerse controller failed switching to {mode}: see {LOCO_OUT}')
-            if f'Locomotion: {mode}' in out and 'ready' in out.split(f'Locomotion: {mode}')[-1]:
-                break
-        self.mode = mode
-        self.k.send('x')
+        self.mode = None
+        try:
+            self.k.send('x' + key)
+            end, out = time.monotonic() + wait_s, ''
+            while time.monotonic() < end:
+                if stop.wait(0.1):
+                    raise BodyJobError('stopped', 'Stopped while switching posture')
+                more, pos = _loco_tail(pos); out += more
+                if 'Torque disabled' in out or 'Traceback' in out or not _controller_running():
+                    raise RuntimeError(f'MimicVerse controller failed switching to {mode}: see {LOCO_OUT}')
+                if f'Locomotion: {mode}' in out and 'ready' in out.split(f'Locomotion: {mode}')[-1]:
+                    if stop.is_set():
+                        raise BodyJobError('stopped', 'Stopped while switching posture')
+                    self.mode = mode
+                    return
+            raise RuntimeError(f'No controller confirmation of {mode} within {wait_s}s: see {LOCO_OUT}')
+        finally:
+            self.k.send('x')
     def _getup(self, stop):
         if _controller_running():
             return 'Already up (MimicVerse controller running in ' + (self.mode or 'its current mode') + ')'
@@ -172,7 +188,7 @@ class M3Base(BaseAdapter):
 class Camera:
     """Keeps the latest JPEG of the head camera (NV12 from V4L2 via v4l2-ctl), restarting the stream as needed."""
     def __init__(self):
-        self.jpeg, self.lock = None, threading.Lock()
+        self.jpeg, self.at, self.lock = None, 0., threading.Lock()
         threading.Thread(target=self._run, daemon=True).start()
     def _run(self):
         import cv2, numpy as np
@@ -192,14 +208,15 @@ class Camera:
                     img = cv2.cvtColor(np.frombuffer(f, np.uint8).reshape(CAM_H * 3 // 2, CAM_W), cv2.COLOR_YUV2BGR_NV12)
                     ok, j = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, q])
                     if ok:
-                        with self.lock: self.jpeg = j.tobytes()
+                        with self.lock: self.jpeg, self.at = j.tobytes(), time.monotonic()
             except Exception:
                 pass
             finally:
                 p.kill()
             time.sleep(1)
     def get(self):
-        with self.lock: return self.jpeg
+        with self.lock:
+            return self.jpeg if time.monotonic() - self.at <= 0.5 else None
 
 
 class M3Head(HeadAdapter):

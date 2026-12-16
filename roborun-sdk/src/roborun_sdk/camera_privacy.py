@@ -83,7 +83,6 @@ class FaceBlur:
         model = verified_model(path)
         try:
             import cv2
-            cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
             self.detector = cv2.FaceDetectorYN.create(str(model), '', (320, 240), min_score, NMS, MAX_FACES)
         except Exception as exc:
             raise BlurUnavailable(f'the face detector could not start ({type(exc).__name__}: {exc})') from exc
