@@ -7,7 +7,7 @@ The calling conversation supplied one visual tool episode; an external provider-
 
 [Machine-readable receipt](validation/interaction-and-contact-20261216.json) records:
 
-- **154 regression tests passed** with the real assets: Gorino tracks/physics and existing builder/custom-body tests.
+- **155 regression tests passed** with the real assets: Gorino tracks/physics and existing builder/custom-body tests.
 - This conversation's VLM inspected six successive egocentric RGB-D images and issued 17 tools.
   Blue approach required a fresh downward look; red required turning and re-observation. Both selected
   ground targets finished within 0.120 m, followed by a diffusion gesture, nod and measured Stop.
@@ -38,7 +38,8 @@ search before weight transfer. Early live attempts ran 10.6–15 Hz, including s
 then isolated macOS background sleeps: a requested 15 ms wait measured roughly 133 ms. Process isolation,
 small preview IPC, cached solvers/renderers and bounded deadline waits produced the paced result above.
 The wait strategy consumes CPU near deadlines and provides measured best-effort pacing, not hard real-time.
-No failures or receipts were overwritten. Earlier 8/10 wide-motion qualification still applies.
+No failures or receipts were overwritten. An absent-person negative control now exits nonzero after
+saving its receipt; this also caught and fixed integer landmark-fixture serialization. Earlier 8/10 wide-motion qualification still applies.
 
 ## Earlier free-base baseline: diffusion and actual video inference
 

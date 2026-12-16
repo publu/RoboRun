@@ -153,7 +153,7 @@ if __name__ == '__main__':
         rows, images = capture(args.source, args.pose_model, args.seconds)
         source = 'video_pose_inference'
     else:
-        raw = np.array(json.loads(Path(args.landmarks_clip).read_text()))
+        raw = np.array(json.loads(Path(args.landmarks_clip).read_text()), dtype=float)
         if raw.ndim != 3 or raw.shape[1:] != (33, 3) or not np.isfinite(raw).all():
             p.error('Expected finite [T,33,3] fixture')
         rows = [dict(t=i / args.fps, landmarks={n: [*points[j], 1.] for n, j in {**LANDMARKS, **OPTIONAL_LANDMARKS}.items()}) for i, points in enumerate(raw)]

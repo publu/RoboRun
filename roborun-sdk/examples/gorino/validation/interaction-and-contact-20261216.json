@@ -156,7 +156,7 @@
     "friction_constrained": true,
     "control": "direct torque inverse dynamics; no servo backlash model; both feet in initial stance"
   },
-  "tests": "154 passed; actual assets, Gorino + builder/custom-body suites; MUJOCO_GL=cgl",
+  "tests": "155 passed across targeted runs: 37 Gorino + 118 existing builder/custom-body; actual assets, MUJOCO_GL=cgl",
   "prior_failures": [
     "alternating-steps: faster support shift fell before first step",
     "measured-landing-steps: stricter landing guard exposed unloaded foot hovering; preserved failure",

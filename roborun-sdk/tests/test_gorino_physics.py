@@ -140,3 +140,19 @@ def test_step_unloads_lifts_and_lands_before_weight_transfer(robot):
     assert np.linalg.norm(np.array(p.steps[0]['actual_position_m']) - p.steps[0]['target_position_m']) < .005
     assert all(not s['fallen'] and not s['nonfoot_contacts'] for s in states)
     r.close()
+
+
+def test_mimic_cli_rejects_absent_person_after_saving_receipt(robot, tmp_path):
+    import json
+    import subprocess
+    source = tmp_path / 'empty-person.json'
+    source.write_text(json.dumps([[[0, 0, 0]] * 33] * 2))
+    out = tmp_path / 'run'
+    result = subprocess.run([sys.executable, '-m', 'gorino.sim_mimic', '--assets',
+                             os.environ['GORINO_TEST_ASSETS'], '--landmarks-clip', str(source),
+                             '--out', str(out)], capture_output=True, text=True,
+                            env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'examples')))
+    receipt = json.loads((out / 'receipt.json').read_text())
+    assert result.returncode == 1, result.stderr
+    assert receipt['valid_reference_ticks'] == 0
+    assert receipt['finite'] and not receipt['fallen']
