@@ -69,6 +69,9 @@ def run(args):
         packet = packets.get(timeout=30)
     except queue.Empty:
         stop.set(); producer.join(timeout=3)
+        if producer.is_alive():
+            producer.terminate(); producer.join(timeout=1)
+        robot.close()
         raise RuntimeError('Pose capture did not start')
     began = time.monotonic(); deadline = began
     frames, timings, latencies = [], [], []
@@ -164,4 +167,4 @@ if __name__ == '__main__':
     args = p.parse_args()
     if not 0 < args.seconds <= 600: p.error('Expected duration in (0,600] seconds')
     result = run(args)
-    raise SystemExit(1 if result['controller_failure'] or result['producer_errors'] or result['fallen'] or not result['finite'] or not result['realtime_qualified'] else 0)
+    raise SystemExit(1 if result['controller_failure'] or result['producer_errors'] or result['fallen'] or not result['finite'] or not result['realtime_qualified'] or not result['valid_reference_ticks'] else 0)

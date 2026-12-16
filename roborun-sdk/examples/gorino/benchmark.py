@@ -55,7 +55,7 @@ def main(args):
     (out / 'summary.json').write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary))
     return 0 if summary['task_complete'] and state['fallen'] and (not args.video or
-        (summary['mimic']['tracking_complete'] and summary['mimic']['finite'] and not summary['mimic']['fallen'] and summary['mimic']['nonfoot_contact_ticks'] == 0)) else 1
+        (summary['mimic']['tracking_complete'] and summary['mimic']['valid_reference_ticks'] > 0 and summary['mimic']['finite'] and not summary['mimic']['fallen'] and summary['mimic']['nonfoot_contact_ticks'] == 0)) else 1
 
 
 if __name__ == '__main__':

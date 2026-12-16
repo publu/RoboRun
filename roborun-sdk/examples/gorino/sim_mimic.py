@@ -160,4 +160,4 @@ if __name__ == '__main__':
         images, source = None, 'published_landmark_test_fixture; confidence not measured'
     result = replay(args.assets, rows, args.out, source=source, images=images, checkpoint=args.checkpoint, seed=args.seed,
                     head=args.head, constrained=args.constrained)
-    raise SystemExit(0 if result['tracking_complete'] and result['finite'] and not result['fallen'] and not result['nonfoot_contact_ticks'] else 1)
+    raise SystemExit(0 if result['tracking_complete'] and result['valid_reference_ticks'] > 0 and result['finite'] and not result['fallen'] and not result['nonfoot_contact_ticks'] else 1)
