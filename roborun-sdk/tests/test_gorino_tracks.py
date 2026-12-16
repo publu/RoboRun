@@ -278,3 +278,28 @@ def test_face_filter_does_not_require_opencv_private_logging(monkeypatch):
     fake_cv2 = SimpleNamespace(FaceDetectorYN=SimpleNamespace(create=lambda *args: sentinel))
     monkeypatch.setitem(sys.modules, 'cv2', fake_cv2)
     assert camera_privacy.FaceBlur().detector is sentinel
+
+
+def test_wrist_orientation_ik_uses_world_jacobian_frame(robot):
+    import mujoco
+    import numpy as np
+    body = robot.body('left_wrist_roll_link')
+    q = robot.q
+    q[robot.names.index('waist_pitch_joint')] = .4
+    robot.set(q)
+    start = robot.q
+    target = robot.point('left_wrist_roll_link')
+    q[robot.names.index('left_wrist_roll_joint')] += .2
+    robot.set(q)
+    desired_matrix = robot.data.xmat[body].copy().reshape(3, 3)
+    robot.set(start)
+    def error():
+        desired, current, difference = np.zeros(4), np.zeros(4), np.zeros(3)
+        mujoco.mju_mat2Quat(desired, desired_matrix.reshape(9))
+        mujoco.mju_mat2Quat(current, robot.data.xmat[body])
+        mujoco.mju_subQuat(difference, desired, current)
+        return np.linalg.norm(difference)
+    before = error()
+    robot.solve({'left_wrist_roll_link': target}, orientations={'left_wrist_roll_link': desired_matrix})
+    assert error() < before * .5
+    assert np.linalg.norm(robot.point('left_wrist_roll_link') - target) < .005

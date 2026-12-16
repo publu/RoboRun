@@ -1,8 +1,46 @@
 # Validation — December 16, 2026
 
-This is a simulation/software milestone. No physical Gorino, live camera, microphone or hosted VLM was used.
+This is a simulation/software milestone. No physical Gorino, live camera or microphone was used.
+The calling conversation supplied one visual tool episode; an external provider-agent round trip is untested.
 
-## Current: free-base MuJoCo, diffusion and actual video inference
+## Current extension: head-camera tools, causal tracking and guarded foot placement
+
+[Machine-readable receipt](validation/interaction-and-contact-20261216.json) records:
+
+- **154 regression tests passed** with the real assets: Gorino tracks/physics and existing builder/custom-body tests.
+- This conversation's VLM inspected six successive egocentric RGB-D images and issued 17 tools.
+  Blue approach required a fresh downward look; red required turning and re-observation. Both selected
+  ground targets finished within 0.120 m, followed by a diffusion gesture, nod and measured Stop.
+  Total 16.20 simulated seconds, max tilt 0.103 rad, no fall or non-foot contacts. Exact marker coordinates
+  are absent from status; pixel navigation uses measured depth. Hosted-provider acceptance remains untested.
+- Causal, paced actual-video inference: **651 ticks / 13.02 s / 50.00 Hz**, zero late or stale ticks,
+  640 valid head/wrist/body reference ticks, source-to-action p50 **32.34 ms**, p95 **52.30 ms**.
+  No fall/non-foot contact, max foot drift **0.533 mm**, max tilt 0.0455 rad. This is recorded input paced
+  on a wall clock, not physical live-camera validation. The controller cannot read future frames. A second run again held 50 Hz for 651 ticks, zero late/stale
+  ticks, no fall/contact violation and 40.75 ms p95 latency.
+- Head/wrist recorded replay with contact QP: 12.82 s, no fall/non-foot contact, maximum foot drift
+  0.877 mm. Wrist reference availability is counted; exact wrist angular accuracy is not yet measured.
+- Four slow alternating steps: measured unloading, 25 mm target lift, 40 mm forward placement,
+  measured landing before load transfer. **35.86 s**, maximum final placement error **4.10 mm**,
+  max tilt **0.554 rad**, no fall/non-foot contacts. This is separate from human tracking.
+- OSQP 1.0.5 / SciPy 1.17.1 provide bounded contact wrenches, sole CoP, friction and torque constraints.
+  Only solved/solved-inaccurate results below the residual gate are accepted; iteration-limit results fail.
+  Model-bound cached workspaces use weak references. Dependency dry-run resolved 68 packages.
+
+The head has three torque-controlled joints (0.18 Nm limit), passive centering/damping and rate limits.
+The egocentric camera follows the simulated head. macOS CGL reports limited depth precision without
+`ARB_clip_control`; pixel deprojection is approximate and ground-height validation uses a 4 cm bound.
+The simulation remains an approximate actuator/contact model, not qualified hardware control.
+
+Preserved extension failures: the faster 1.5 s support shift fell before a completed step; a strict
+landing gate exposed a hovering foot, leading to higher swing-foot task priority and a bounded downward
+search before weight transfer. Early live attempts ran 10.6–15 Hz, including solver failures. Profiling
+then isolated macOS background sleeps: a requested 15 ms wait measured roughly 133 ms. Process isolation,
+small preview IPC, cached solvers/renderers and bounded deadline waits produced the paced result above.
+The wait strategy consumes CPU near deadlines and provides measured best-effort pacing, not hard real-time.
+No failures or receipts were overwritten. Earlier 8/10 wide-motion qualification still applies.
+
+## Earlier free-base baseline: diffusion and actual video inference
 
 Pablo's correction was explicit: use MuJoCo and keep developing both tracks without hardware details
 as a prerequisite. The earlier kinematic-only milestone below is superseded for simulation execution.

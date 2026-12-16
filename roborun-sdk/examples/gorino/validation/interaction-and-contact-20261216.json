@@ -1,0 +1,195 @@
+{
+  "autonomy": {
+    "planner": "current conversation assistant; visually inspected successive egocentric observations",
+    "tool_calls": 17,
+    "simulation_seconds": 16.20000000000106,
+    "max_tilt_rad": 0.10273372147820144,
+    "nonfoot_contact_ticks": 0,
+    "fallen": false,
+    "final_stop": {
+      "status": "stopped",
+      "confirmed_in_simulation": true,
+      "simulation_time_s": 16.20000000000106,
+      "max_joint_speed_rad_s": 0.0044776135643282205,
+      "base_speed_m_s": 0.00024919093093340354
+    },
+    "navigation_results": [
+      {
+        "status": "incomplete",
+        "distance_to_target_m": 0.27707837436270005
+      },
+      {
+        "status": "done",
+        "distance_to_target_m": 0.11847675625275589
+      },
+      {
+        "status": "done",
+        "distance_to_target_m": 0.1187694441037373
+      }
+    ],
+    "hosted_provider": false
+  },
+  "causal_paced_video": {
+    "source": "../inputs/pose_squats.mp4",
+    "source_frames": 65,
+    "causal": true,
+    "lookahead_frames": 0,
+    "control_ticks": 651,
+    "simulated_seconds": 13.020000000000636,
+    "wall_seconds": 13.02008558344096,
+    "achieved_control_hz": 49.99967134071274,
+    "late_ticks": 0,
+    "stale_reference_ticks": 0,
+    "valid_reference_ticks": 640,
+    "wrist_orientation_ticks": 640,
+    "source_to_action_p50_ms": 32.33950026333332,
+    "source_to_action_p95_ms": 52.30052527040243,
+    "max_foot_drift_m": 0.0005332307482090323,
+    "max_tilt_rad": 0.04552903370181958,
+    "nonfoot_contact_ticks": 0,
+    "fallen": false,
+    "controller_failure": null,
+    "producer_errors": [],
+    "realtime_qualified": true,
+    "head_enabled": true,
+    "physical_hardware": false
+  },
+  "guarded_steps": {
+    "steps": [
+      {
+        "side": "left",
+        "duration_s": 7.900000000000168,
+        "target_position_m": [
+          0.006761398002402476,
+          0.05779687531427076,
+          0.014611516310837888
+        ],
+        "actual_position_m": [
+          0.009283237036416186,
+          0.05545892861815374,
+          0.014787638731461938
+        ],
+        "swing_minimum_normal_force_n": 0.0,
+        "landed_normal_force_n": 5.806917691891907
+      },
+      {
+        "side": "right",
+        "duration_s": 8.040000000000568,
+        "target_position_m": [
+          0.04676139800240248,
+          -0.0577968753142706,
+          0.014611516310837673
+        ],
+        "actual_position_m": [
+          0.04873581417384458,
+          -0.058476589083008436,
+          0.014813264965569999
+        ],
+        "swing_minimum_normal_force_n": 0.0,
+        "landed_normal_force_n": 5.339812069442118
+      },
+      {
+        "side": "left",
+        "duration_s": 7.899999999998428,
+        "target_position_m": [
+          0.08676139800240248,
+          0.05779687531427076,
+          0.014611516310837888
+        ],
+        "actual_position_m": [
+          0.08912121208873651,
+          0.054451680698116955,
+          0.01480444487907661
+        ],
+        "swing_minimum_normal_force_n": 0.0,
+        "landed_normal_force_n": 5.885649046914634
+      },
+      {
+        "side": "right",
+        "duration_s": 8.019999999999726,
+        "target_position_m": [
+          0.1267613980024025,
+          -0.0577968753142706,
+          0.014611516310837673
+        ],
+        "actual_position_m": [
+          0.12912388267578115,
+          -0.0597066786620718,
+          0.014821484660791646
+        ],
+        "swing_minimum_normal_force_n": 0.0,
+        "landed_normal_force_n": 5.1915829056743
+      }
+    ],
+    "failure": null,
+    "seconds": 35.85999999999989,
+    "max_tilt_rad": 0.5539529657275907,
+    "nonfoot_contact_ticks": 0,
+    "maximum_landing_error_m": 0.004098325386599694
+  },
+  "recorded_head_wrist": {
+    "source": "video_pose_inference",
+    "source_frames": 65,
+    "resampling": "linear landmarks on 50 Hz simulation clock",
+    "ticks": 641,
+    "valid_reference_ticks": 631,
+    "simulated_seconds": 12.820000000000604,
+    "fallen": false,
+    "finite": true,
+    "max_tilt_rad": 0.04903683330767644,
+    "max_foot_drift_m": 0.000877349028622748,
+    "root_height_range_m": [
+      0.2097175285959557,
+      0.2445727728593075
+    ],
+    "root_height_tracking_rmse_m": 0.008880034630241992,
+    "joint_reference_rmse_rad": 0.12719612620786533,
+    "nonfoot_contact_ticks": 0,
+    "peak_requested_torque_nm": 0.6292303204385289,
+    "saturated_substeps": 0,
+    "clearance_substeps": 0,
+    "diffusion_arm_ticks": 631,
+    "wrist_orientation_ticks": 631,
+    "seed": 0,
+    "physical_hardware": false,
+    "head_fixed": false,
+    "friction_constrained": true,
+    "control": "direct torque inverse dynamics; no servo backlash model; both feet in initial stance"
+  },
+  "tests": "154 passed; actual assets, Gorino + builder/custom-body suites; MUJOCO_GL=cgl",
+  "prior_failures": [
+    "alternating-steps: faster support shift fell before first step",
+    "measured-landing-steps: stricter landing guard exposed unloaded foot hovering; preserved failure",
+    "causal-live-wholebody: 13.37 Hz, unqualified timing",
+    "causal-live-no-render: 10.58 Hz, unqualified timing",
+    "causal-live-process: 13.31 Hz, unqualified timing",
+    "causal-live-bounded-preview: 13.05 Hz, unqualified timing"
+  ],
+  "hardware": false,
+  "causal_confirmation": {
+    "source": "../inputs/pose_squats.mp4",
+    "source_frames": 65,
+    "causal": true,
+    "lookahead_frames": 0,
+    "control_ticks": 651,
+    "simulated_seconds": 13.020000000000636,
+    "wall_seconds": 13.020094041712582,
+    "achieved_control_hz": 49.999638859318985,
+    "late_ticks": 0,
+    "stale_reference_ticks": 0,
+    "valid_reference_ticks": 641,
+    "wrist_orientation_ticks": 641,
+    "source_to_action_p50_ms": 36.77704185247421,
+    "source_to_action_p95_ms": 40.75329303741455,
+    "max_foot_drift_m": 0.000530838373418773,
+    "max_tilt_rad": 0.04506766822905749,
+    "nonfoot_contact_ticks": 0,
+    "fallen": false,
+    "finite": true,
+    "controller_failure": null,
+    "producer_errors": [],
+    "realtime_qualified": true,
+    "head_enabled": true,
+    "physical_hardware": false
+  }
+}

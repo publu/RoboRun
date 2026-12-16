@@ -10,6 +10,7 @@ SHA256 = 'd7fd4a0c9370ed8babfe84659e7efee5c32a17285462fc869afc3add35db6473'
 RUNTIME_FILES = {
     'simulation-motion-runtime.tar.gz': 'e941ca5b7d6de89c382b135c3f1f209f5eb81db44a3c994d4350525892927eb7',
     'bipedal_walk.onnx': 'd8452647fdd173f9fecff89b02cdfbf81958a680181c285811cc6e5e41cdee4b',
+    'head-actuators.json': '3521fb2f574217330420cb73eef5e1144ed6da84089eeee505c46f6f052e0786',
 }
 
 
@@ -19,6 +20,8 @@ def fetch_runtime(destination):
     fetch(destination)
     for name, expected in RUNTIME_FILES.items():
         url = URL.rsplit('/', 1)[0] + '/' + name
+        if name == 'head-actuators.json':
+            url = 'https://raw.githubusercontent.com/mimicverse/onboard/1367328427e57abab3beafa603c24723a41ec045/simulation/inputs/head-actuators.json'
         with urllib.request.urlopen(url, timeout=60) as response:
             content = response.read(8_000_001)
         if hashlib.sha256(content).hexdigest() != expected:

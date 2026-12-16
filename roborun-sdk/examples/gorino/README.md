@@ -1,15 +1,16 @@
 # Gorino: autonomy and human mimicry
 
 Both tracks now run on the actual M3.2 model in **free-base MuJoCo dynamics**: gravity, floor contacts,
-23 torque motors and feedback. No hardware or hosted account is needed to run the simulation benchmark.
+23 body motors, optional three-axis head torque control and feedback. No hardware or hosted account is needed to run the simulation benchmark.
 This extends Pablo's `mimicverse-m3` integration ([PR #3](https://github.com/publu/RoboRun/pull/3)).
 See [validation, including failed experiments](VALIDATION.md).
 
 | Track | Working simulation path | Current boundary |
 | --- | --- | --- |
-| Conversational autonomy | Responses/Sol tools share a MuJoCo robot adapter; task tools navigate to a visible scene marker, wave, and confirm Stop from simulated velocities | Hosted provider conversation and microphone round trip have not been run; the account-free benchmark uses a fixed task sequence |
+| Conversational autonomy | Egocentric RGB-D → image-selected ground target → walking/gesture tools → measured Stop; this conversation completed an adaptive blue/red target episode | Hosted provider and microphone round trip have not been run; the separate benchmark uses a fixed sequence |
 | Diffusion control | Trained 12-arm-axis, proprioception/reference-conditioned residual DDPM; four-step DDIM sampling at 50 Hz; named joint checkpoint validation and goal/rate projection | Walking remains the released 78×23 actor; this is a hybrid controller, not diffusion-only locomotion |
-| Human mimicry | Real video → MediaPipe 3D pose → morphology-aware references → floating-base inverse dynamics, COM balance and foot support | Stationary stance and squat; legs project to a feasible sagittal squat, head stays fixed, no hand/finger copying or stepping planner |
+| Human mimicry | Causal pose producer → head/wrist/body references → diffusion arms + constrained inverse dynamics at 50 Hz | Paced 5 Hz video tested; live hardware capture, fingers and arbitrary foot-placement imitation remain unqualified |
+| Foot placement | Contact QP with friction/CoP/torque bounds; measured unload, 25 mm lift, 40 mm step and landing guards | Four slow alternating steps tested separately from human tracking; no recovery controller yet |
 | Speech | Bounded recorded-file or explicitly selected microphone input → transcription → the same task tools; optional local spoken reply | Adapter implemented; no live audio/provider acceptance in this session |
 
 The measured video demo ran 12.82 simulated seconds, with no falls or non-foot contacts, maximum foot
@@ -62,7 +63,8 @@ Start with the published walking actor. The combined benchmark below also runs a
 
 `physics.py` uses 5 ms physics / 20 ms control, no stand weld and no pose writes after reset.
 It preserves the policy's body-frame angular velocity, joint ordering and one-tick IMU delay.
-Its sampled motor/friction approximation omits upstream backlash; the head axes are fixed.
+Its sampled motor/friction approximation omits upstream backlash. Optional head control uses three bounded
+0.18 Nm motors with rate limits and the checksum-pinned upstream head configuration.
 The stance tracker uses bounded direct torques rather than the servo approximation.
 
 Train the arm diffusion controller on actions actually executed in simulation:
@@ -98,7 +100,7 @@ The benchmark's marker/wave sequence is fixed code, not a fabricated hosted VLM 
 ```sh
 .venv-gorino/bin/python -m gorino.sim_mimic --assets gorino-data/assets \
   --source /path/person.mp4 --pose-model /path/pose_landmarker_lite.task \
-  --checkpoint gorino-data/arm-diffusion.pt --out gorino-data/mimic
+  --checkpoint gorino-data/arm-diffusion.pt --head --constrained --out gorino-data/mimic
 ```
 
 Capture and replay are separate: video inference cannot change the physics timestep. Source frame
@@ -106,7 +108,9 @@ cadence is retained, then landmarks interpolate onto the 50 Hz clock. Invalid/lo
 hold the preceding reference; the test clip held 10 of 641 ticks. Camera/Visio input can also be captured
 for replay. This is not a real-time motor relay. The stance controller projects incompatible human
 leg axes into a feet-supported squat, shifts the pelvis to keep COM over support, and prioritizes
-wrist clearance. Its contact force allocation is not a friction-constrained QP. Evaluate slips,
+wrist clearance. The optional `--constrained` path uses OSQP to bound unilateral normal force, friction, sole center
+of pressure, torsion and motor torque. Head and wrist orientation references are optional, confidence-gated
+and morphology-dependent; exact wrist angular error has not been scored. Evaluate slips,
 saturation and contact violations on each new motion; no general imitation capability is claimed.
 
 For a vision/tool model with provider access:
@@ -153,7 +157,8 @@ rejects frames older than 250 ms. USB webcam timestamps are host read times, not
 One visible person is accepted. Zero or multiple detections, missing/low-confidence landmarks,
 non-finite geometry and repeated/backward timestamps hold the last pose. A long tracking gap does
 not permit a large catch-up jump. Single-camera 3D pose is an estimate: this is not metric multi-view mocap.
-The current solver fits limb endpoints; it does not separately track head or wrist rotations/fingers.
+The preview solver fits limb endpoints and optional wrist orientation. The physics path additionally
+tracks optional head references. Fingers are not actuated.
 
 ## Conversational task control
 
@@ -219,20 +224,54 @@ The latter runs generated joints only in `PreviewRobot`, with a fixed pelvis and
 preview cap. Its image is an **external render**, not the robot's head view. Completion means preview
 completion, never successful physical execution. Every checkpoint is marked unqualified for hardware.
 
+## Causal tracking, measured stepping and interactive vision tools
+
+Run camera capture or a paced video concurrently with the 50 Hz controller:
+
+```sh
+.venv-gorino/bin/python -m gorino.live_mimic --assets gorino-data/assets \
+  --source /path/pose_squats.mp4 --pose-model /path/pose_landmarker_lite.task \
+  --checkpoint gorino-data/arm-diffusion.pt --seconds 14 --render --out gorino-data/live
+# Use --source camera:0 or visio:PORT for an explicitly selected live source.
+.venv-gorino/bin/python -m gorino.stepping --assets gorino-data/assets \
+  --steps 4 --out gorino-data/steps
+.venv-gorino/bin/python -m gorino.session --assets gorino-data/assets \
+  --checkpoint gorino-data/arm-diffusion.pt --out gorino-data/vision-session
+```
+
+The live path uses a separate pose process and a bounded latest-observation queue. It never interpolates
+future frames. References older than 250 ms hold; timings and failures are saved. Its tested paced-video
+run held 50 Hz for 13.02 s with 52.3 ms p95 source-to-action latency, no fall/non-foot contact and
+0.533 mm maximum foot drift. This measures paced recorded input, not a physical camera exposure clock.
+On macOS bounded waits avoid severe background timer coalescing; this can consume CPU and is not a
+hard real-time scheduler. CLI failure includes missing the measured timing qualification.
+
+The step planner is separate from the human stance path. It shifts COM, verifies unloading, lifts and
+moves one foot, waits for measured landing, then transfers weight. Four alternating 40 mm placements
+completed in 35.86 simulated seconds; maximum landing error was 4.10 mm and max body tilt 0.554 rad.
+It is a slow flat-ground prototype. Failed faster steps and hovering-foot experiments are preserved in
+[validation](VALIDATION.md), rather than counted as successful contact schedules.
+
+`session` accepts JSON lines on stdin, returns feedback and observation image paths on stdout, and
+records tool calls plus physics. It starts no server or model. Send `{"tool":"look"}`, inspect the saved
+head image, then supply normalized visible ground coordinates and the returned `observation_id` to
+`navigate_pixel`. Other tools are `robot_status`, `drive`, `look_direction`, `move`, `stop`, and `close`.
+Navigation deprojects the selected pixel through measured depth; it rejects stale images and off-ground
+points. `drive` is bounded to two seconds. `close`/EOF confirms Stop and saves the recording.
+
+The current conversation used that bridge to approach blue, look down and re-observe, turn to find red,
+approach red, wave and nod. Both selected targets finished within 0.120 m, with no fall/non-foot contact.
+This is an actual visual tool episode by the calling assistant, not an external provider acceptance run.
+The same tools are available to `gorino.agent` for bounded hosted execution.
+
 ## Remaining acceptance work
 
-1. Broaden held-out MuJoCo tasks and human motions, including perturbations and recovery. Add a stepping planner,
-   calibrated multi-view input, head/wrist orientation and identity continuity.
-2. Run the hosted conversation and speech round trip against the simulation adapter. Hardware details do
-   not block this simulation work. Before eventual transfer, verify the robot/runtime and measured Stop.
-3. Compare recorded human motions to a simulated reference on the real geometry; measure endpoint
-   error, dropout frequency, identity switches and end-to-end latency. Qualify a supported torso/arm
-   tracking mode before attempting free-standing whole-body copying.
-4. Add contact/support-aware motion tracking and balance control. Measure falls, slips, contact
-   violations and thermal/current limits on held-out motions; raw kinematic IK is insufficient.
-5. Collect synchronized robot-view demonstrations during mimic/teleoperation. Train diffusion skills,
-   then evaluate held-out tasks against the existing controller before enabling VLM skill selection.
-6. Connect speech input/output and test a small set of end-to-end spoken tasks with observed outcomes.
+1. Connect human foot-motion intentions to the measured stepping controller, add identity continuity,
+   metric stereo calibration and fall/get-up/resumption. The stationary path still projects legs to squat.
+2. Broaden held-out motions, disturbances and scene tasks. The older wide arm stress result remains 8/10.
+3. Test physical camera clocks, stereo occlusion handling and hosted speech/VLM round trips. Keep those
+   measurements distinct from paced video and this conversation's tool episode.
+4. Collect synchronized robot-view demonstrations and qualify any hardware controller adapter separately.
 
 For full-body motion, start camera comparison with a fixed external view; add a calibrated second view
 when occlusion/depth error justifies it. GI Labs' [EGO1GS](https://www.gilabs.xyz/products/ego1gs) provides

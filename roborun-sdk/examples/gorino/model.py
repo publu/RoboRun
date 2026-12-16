@@ -47,10 +47,11 @@ class GorinoModel:
     def point(self, name):
         return self.data.xpos[self.body(name)].copy()
 
-    def solve(self, targets, *, iterations=35, damping=0.002):
+    def solve(self, targets, *, orientations=None, iterations=35, damping=0.002):
         """Damped least-squares positional IK, regularized to the preceding frame."""
         previous = self.q
         jac = np.zeros((3, self.model.nv))
+        angular = np.zeros_like(jac)
         for _ in range(iterations):
             errors, rows = [], []
             for name, target in targets.items():
@@ -59,6 +60,17 @@ class GorinoModel:
                 errors.append(np.asarray(target) - p)
                 mujoco.mj_jac(self.model, self.data, jac, None, p, body)
                 rows.append(jac[:, self.dadr].copy())
+            for name, rotation in (orientations or {}).items():
+                body = self.body(name)
+                desired, current, error = np.zeros(4), np.zeros(4), np.zeros(3)
+                mujoco.mju_mat2Quat(desired, np.asarray(rotation).reshape(9))
+                mujoco.mju_mat2Quat(current, self.data.xmat[body])
+                mujoco.mju_subQuat(error, desired, current)
+                # MuJoCo quaternion subtraction is local; the Jacobian is world-frame.
+                error = self.data.xmat[body].reshape(3, 3) @ error
+                mujoco.mj_jacBody(self.model, self.data, jac, angular, body)
+                errors.append(error * .03)
+                rows.append(angular[:, self.dadr].copy() * .03)
             error = np.concatenate(errors)
             J = np.vstack(rows)
             delta = np.linalg.solve(J.T @ J + damping * np.eye(26),

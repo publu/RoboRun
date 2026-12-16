@@ -1,6 +1,6 @@
 """RoboRun task-tool adapter over actual free-base MuJoCo physics.
 
-The scene camera is an external simulation observer, not a physical head camera.
+The planner uses calibrated egocentric RGB-D; recordings use an external observer.
 Time advances synchronously at 50 Hz; wall time may be faster than real time.
 """
 import io
@@ -16,25 +16,80 @@ from .physics import PhysicsRobot
 
 
 class SimulationRobot:
-    def __init__(self, assets, checkpoint=None, *, seed=0, record=False):
-        self.physics = PhysicsRobot(assets, scene=True)
+    def __init__(self, assets, checkpoint=None, *, seed=0, record=False, head=False):
+        self.physics = PhysicsRobot(assets, scene=True, head=head)
         self.controller = MotionController(self.physics, checkpoint, seed=seed)
         self.frames = []
         self.events = []
         self.record = record
+        self.last_observation = None
+        self.observation_id = 0
 
     def status(self):
         return dict(mode='mujoco_physics', measured_in_simulation=True, physical_hardware=False,
-                    state=self.physics.state(), scene_markers=self.physics.markers,
+                    state=self.physics.state(),
                     diffusion_arm_control=self.controller.policy is not None,
-                    camera='external simulation observer', supported_actions=[
+                    camera='calibrated egocentric RGB-D simulation camera', supported_actions=[
                         'stand', 'walk forward', 'walk backward', 'turn left', 'turn right',
                         'walk to red marker', 'walk to blue marker', 'wave left', 'wave right'])
 
     def frame(self, camera='head'):
-        image = Image.fromarray(self.physics.render(view='scene'))
+        view = 'ego' if camera == 'head' else 'scene'
+        image = Image.fromarray(self.physics.render(view=view))
+        if camera == 'head':
+            self.observation_id += 1
+            self.depth = self.physics.render(view='ego', depth=True)
+            cam = self.physics.model.camera('ego').id
+            self.camera_position = self.physics.data.cam_xpos[cam].copy()
+            self.camera_rotation = self.physics.data.cam_xmat[cam].reshape(3, 3).copy()
+            self.last_observation = dict(observation_id=self.observation_id, simulation_time_s=self.physics.data.time,
+                                         width=image.width, height=image.height, camera='egocentric_rgbd')
         output = io.BytesIO(); image.save(output, format='JPEG')
         return output.getvalue()
+
+    def drive(self, forward_m_s, lateral_m_s, yaw_rad_s, duration_s):
+        values = np.asarray([forward_m_s, lateral_m_s, yaw_rad_s, duration_s], float)
+        if not np.isfinite(values).all() or np.any(np.abs(values[:3]) > [.12, .03, .4]) or not .02 <= duration_s <= 2:
+            raise ValueError('Drive bounds: 0.12 m/s forward, 0.03 m/s lateral, 0.4 rad/s yaw, at most 2 seconds')
+        for _ in range(round(duration_s / .02)):
+            state = self._tick(values[:3])
+        return dict(status='done', state=state, measured_in_simulation=True)
+
+    def look_direction(self, pitch_rad, yaw_rad, roll_rad=0):
+        if not self.physics.head_names:
+            raise ValueError('Head axes are not enabled in this session')
+        self.physics.set_head([pitch_rad, yaw_rad, roll_rad])
+        for _ in range(40): self._tick()
+        return self.physics.state()
+
+    def navigate_pixel(self, x, y, observation_id, duration_s=4):
+        observation = self.last_observation
+        if type(observation_id) is not int or observation is None or observation_id != observation['observation_id'] or self.physics.data.time != observation['simulation_time_s']:
+            raise ValueError('Take a fresh look before selecting a navigation pixel')
+        if not np.isfinite([x, y, duration_s]).all() or not 0 <= x <= 1 or not 0 <= y <= 1 or not .02 <= duration_s <= 4:
+            raise ValueError('Expected image coordinates [0,1] and duration in (0,4]')
+        u, v = round(x * (observation['width'] - 1)), round(y * (observation['height'] - 1))
+        z = float(self.depth[v, u])
+        focal = observation['height'] / (2 * np.tan(np.deg2rad(80) / 2))
+        ray = np.array([(u - (observation['width'] - 1) / 2) / focal,
+                        -(v - (observation['height'] - 1) / 2) / focal, -1])
+        target = self.camera_position + self.camera_rotation @ (ray * z)
+        distance = np.linalg.norm(target[:2] - self.physics.data.qpos[:2])
+        if not np.isfinite(target).all() or abs(target[2]) > .04 or not .08 < distance < 1.5:
+            raise ValueError('Selected pixel must be nearby walkable ground')
+        reached = False
+        for _ in range(round(duration_s / .02)):
+            delta = target[:2] - self.physics.data.qpos[:2]
+            distance = np.linalg.norm(delta)
+            if distance < .12:
+                reached = True; break
+            R = self.physics.data.xmat[self.physics.root].reshape(3, 3)
+            heading = np.arctan2(R[1, 0], R[0, 0])
+            angle = np.arctan2(delta[1], delta[0]) - heading
+            angle = np.arctan2(np.sin(angle), np.cos(angle))
+            self._tick((min(.08, .5 * distance) * max(0., np.cos(angle)), 0, np.clip(angle, -.3, .3)))
+        return dict(status='done' if reached else 'incomplete', target_from_depth_m=target.tolist(),
+                    distance_to_target_m=float(distance), stop=self.stop())
 
     def _tick(self, command=(0, 0, 0), goal=None):
         state = self.controller.step(command, goal)
@@ -55,9 +110,10 @@ class SimulationRobot:
             state = self._tick()
             velocity = np.zeros(6)
             mujoco.mj_objectVelocity(r.model, r.data, mujoco.mjtObj.mjOBJ_XBODY, r.root, velocity, 1)
-            if max(np.abs(state['dq_rad_s'])) < .3 and np.linalg.norm(velocity[3:]) < .02 and np.linalg.norm(velocity[:3]) < .1:
+            max_joint_speed = max(np.abs(state['dq_rad_s'] + state.get('head_dq_rad_s', [])))
+            if max_joint_speed < .3 and np.linalg.norm(velocity[3:]) < .02 and np.linalg.norm(velocity[:3]) < .1:
                 result = dict(status='stopped', confirmed_in_simulation=True, simulation_time_s=state['t'],
-                              max_joint_speed_rad_s=max(np.abs(state['dq_rad_s'])),
+                              max_joint_speed_rad_s=float(max_joint_speed),
                               base_speed_m_s=float(np.linalg.norm(velocity[3:])))
                 self.events.append(result)
                 return result

@@ -71,3 +71,72 @@ def test_simulation_stop_requires_measured_settling(robot):
     assert result['stop']['base_speed_m_s'] < .02
     assert result['stop']['max_joint_speed_rad_s'] < .3
     with pytest.raises(ValueError): sim.body_run('invent an unimplemented skill')
+
+
+def test_head_tracks_bounded_reference_without_losing_support(robot):
+    from gorino.physics import PhysicsRobot
+    r = PhysicsRobot(os.environ['GORINO_TEST_ASSETS'], head=True)
+    r.set_head([.25, -.2, .1])
+    previous = r.head_reference.copy()
+    for _ in range(150):
+        state = r.step()
+        assert np.max(np.abs(r.head_reference - previous)) <= .030001
+        previous = r.head_reference.copy()
+        assert not state['fallen'] and not state['nonfoot_contacts']
+        assert np.max(np.abs(r.data.actuator_force[r.head_ctrl])) <= .180001
+    assert state['head_q_rad'] == pytest.approx([.25, -.2, .1], abs=.035)
+    r.close()
+
+
+def test_contact_qp_bounds_wrenches_and_actuation(robot):
+    pytest.importorskip('osqp')
+    from gorino.stance import StanceTracker
+    c = StanceTracker(robot, constrained=True)
+    for _ in range(50):
+        state = c.step(robot.home, .235)
+        assert not state['fallen'] and not state['nonfoot_contacts']
+        assert state['contact_qp']['status'] in ('solved', 'solved inaccurate')
+        assert state['contact_qp']['residual'] < .005
+        assert np.max(np.abs(robot.data.ctrl[robot.body_ctrl])) <= 1.720001
+        for w, patch in zip(state['contact_qp']['contact_wrenches'], c.patches):
+            fx, fy, fz, mx, my, mz = w
+            xmin, xmax, ymin, ymax, z = patch
+            assert fz >= -.005
+            assert max(abs(fx), abs(fy)) <= .8 * fz + .005
+            if fz > .1:
+                assert xmin + .003 - .002 <= -(my-z*fx)/fz <= xmax-.003+.002
+                assert ymin + .003 - .002 <= (mx+z*fy)/fz <= ymax-.003+.002
+            assert abs(mz) <= .02 * fz + .005
+    assert state['foot_drift_m'] < .002
+
+
+def test_pixel_navigation_requires_current_ground_observation(robot):
+    from gorino.sim_robot import SimulationRobot
+    s = SimulationRobot(os.environ['GORINO_TEST_ASSETS'], head=True)
+    with pytest.raises(ValueError, match='fresh look'):
+        s.navigate_pixel(.5, .8, 1)
+    s.frame()
+    with pytest.raises(ValueError, match='walkable ground'):
+        s.navigate_pixel(.5, 0, s.observation_id)
+    observation = s.observation_id
+    s.drive(0, 0, 0, .02)
+    with pytest.raises(ValueError, match='fresh look'):
+        s.navigate_pixel(.5, .8, observation)
+    s.physics.close()
+
+
+def test_step_unloads_lifts_and_lands_before_weight_transfer(robot):
+    pytest.importorskip('osqp')
+    from gorino.physics import PhysicsRobot
+    from gorino.stepping import StepPlanner
+    r = PhysicsRobot(os.environ['GORINO_TEST_ASSETS'], head=True)
+    p = StepPlanner(r)
+    list(p.settle())
+    start = r.data.xpos[p.controller.feet[0]].copy()
+    states = list(p.step('left'))
+    assert p.steps[0]['swing_minimum_normal_force_n'] < .1
+    assert p.steps[0]['landed_normal_force_n'] > .6
+    assert max(s['feet_xyz_m'][0][2] for s in states) - start[2] > .018
+    assert np.linalg.norm(np.array(p.steps[0]['actual_position_m']) - p.steps[0]['target_position_m']) < .005
+    assert all(not s['fallen'] and not s['nonfoot_contacts'] for s in states)
+    r.close()

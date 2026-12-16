@@ -11,7 +11,7 @@ import numpy as np
 
 
 class PhysicsRobot:
-    def __init__(self, assets, *, mode='bipedal', dt=.005, scene=False):
+    def __init__(self, assets, *, mode='bipedal', dt=.005, scene=False, head=False):
         import onnxruntime as ort
         if mode != 'bipedal' or dt != .005:
             raise ValueError('This controller is evaluated for bipedal mode at 5 ms physics / 20 ms control')
@@ -50,8 +50,34 @@ class PhysicsRobot:
                                     rgba=[.9, .12, .08, 1] if name == 'red' else [.08, .3, .95, 1])
         # The published actor controls 23 body axes. Keep head pose fixed relative to the body
         # for this first dynamics baseline, exactly as the head-disabled deployment scene.
-        for name in ('head_pitch_joint', 'head_yaw_joint', 'head_roll_joint'):
-            spec.delete(spec.joint(name))
+        self.head_names = ('head_pitch_joint', 'head_yaw_joint', 'head_roll_joint') if head else ()
+        if head:
+            import hashlib
+            content = (assets / 'head-actuators.json').read_bytes()
+            if hashlib.sha256(content).hexdigest() != '3521fb2f574217330420cb73eef5e1144ed6da84089eeee505c46f6f052e0786':
+                raise ValueError('Head actuator settings checksum mismatch')
+            config = json.loads(content)
+            self.head_config = [config[axis] for axis in ('pitch', 'yaw', 'roll')]
+            for name, values in zip(self.head_names, self.head_config):
+                joint = spec.joint(name)
+                joint.range = values['range_rad']
+                joint.stiffness[0] = values['centering_stiffness_nm_per_rad']
+                joint.damping[0] = values['passive_damping_nm_s_per_rad']
+                motor = spec.add_actuator(name=name, target=name, trntype=mujoco.mjtTrn.mjTRN_JOINT,
+                                          gear=[1, 0, 0, 0, 0, 0], forcelimited=True, forcerange=[-.18, .18])
+                motor.set_to_motor()
+            for a, b in [('base_link', 'head_yaw_link'), ('base_link', 'head_roll_link'), ('head_pitch_link', 'head_roll_link')]:
+                spec.add_exclude(bodyname1=a, bodyname2=b)
+        else:
+            for name in ('head_pitch_joint', 'head_yaw_joint', 'head_roll_joint'):
+                spec.delete(spec.joint(name))
+        if head:
+            camera_parent = spec.body('head_roll_link')
+            xyaxes, position = [-1, 0, 0, 0, np.cos(.35), np.sin(.35)], [0, 0, .045]
+        else:
+            camera_parent = spec.body('base_link')
+            xyaxes, position = [0, -1, 0, np.sin(.35), 0, np.cos(.35)], [.045, 0, .064]
+        camera_parent.add_camera(name='ego', pos=position, xyaxes=xyaxes, fovy=80)
         for name in self.names:
             joint = spec.joint(name)
             joint.armature = .002672694063183408
@@ -65,12 +91,17 @@ class PhysicsRobot:
         self.jids = np.array([self.model.joint(n).id for n in self.names])
         self.qa = self.model.jnt_qposadr[self.jids]
         self.va = self.model.jnt_dofadr[self.jids]
+        self.body_ctrl = np.array([self.model.actuator(n).id for n in self.names])
+        self.head_ctrl = np.array([self.model.actuator(n).id for n in self.head_names], dtype=int)
+        head_joints = np.array([self.model.joint(n).id for n in self.head_names], dtype=int)
+        self.head_qa, self.head_va = self.model.jnt_qposadr[head_joints], self.model.jnt_dofadr[head_joints]
         self.model.dof_solref[self.va] = [-5e4, -2e2]
         self.model.dof_solimp[self.va] = [.99, .9999, .001, .5, 2]
         self.limits = np.array([self.model.jnt_range[j] if self.model.jnt_limited[j] else [-np.pi, np.pi] for j in self.jids])
         self.floor = self.model.geom('floor').id
         self.initial_friction = self.model.dof_frictionloss.copy()
         self.initial_damping = self.model.dof_damping.copy()
+        self._renderers = {}
         self.reset()
 
     def reset(self):
@@ -85,6 +116,28 @@ class PhysicsRobot:
         self.previous_body = None
         self.history = []
         self.target = self.data.qpos[self.qa].copy()
+        self.head_target = np.zeros(len(self.head_names))
+        self.head_reference = self.head_target.copy()
+
+    def set_head(self, targets):
+        targets = np.asarray(targets, float)
+        if targets.shape != (len(self.head_names),) or not np.isfinite(targets).all():
+            raise ValueError('Expected finite head targets matching enabled axes')
+        limits = np.array([v['range_rad'] for v in self.head_config])
+        self.head_target = np.clip(targets, limits[:, 0], limits[:, 1])
+
+    def head_step(self):
+        if not self.head_names:
+            return np.zeros(self.model.nv)
+        self.head_reference += np.clip(self.head_target - self.head_reference, -.0075, .0075)
+        q, dq = self.data.qpos[self.head_qa], self.data.qvel[self.head_va]
+        kp = np.array([v['kp_nm_per_rad'] for v in self.head_config])
+        kd = np.array([v['kd_nm_s_per_rad'] for v in self.head_config])
+        spring = np.array([v['centering_stiffness_nm_per_rad'] for v in self.head_config])
+        torque = np.clip(kp * (self.head_reference - q) - kd * dq + spring * self.head_reference, -.18, .18)
+        self.data.ctrl[self.head_ctrl] = torque
+        force = np.zeros(self.model.nv); force[self.head_va] = torque
+        return force
 
     def observation(self, command, *, advance=False):
         command = np.asarray(command, float)
@@ -138,7 +191,9 @@ class PhysicsRobot:
                         + (.018818723240743473 + np.abs(external * .01995984974789471 - previous_torque * .17322755848115332)) * stribeck)
             self.model.dof_frictionloss[self.va] = friction
             self.model.dof_damping[self.va] = .008604482524264497
-            self.data.ctrl[:] = torque if motors else 0
+            self.data.ctrl[self.body_ctrl] = torque if motors else 0
+            if motors: self.head_step()
+            else: self.data.ctrl[self.head_ctrl] = 0
             mujoco.mj_step(self.model, self.data)
             mujoco.mj_forward(self.model, self.data)
         state = self.state()
@@ -165,20 +220,35 @@ class PhysicsRobot:
                     target_rad=self.target.tolist(), contacts=contacts, nonfoot_contacts=unexpected,
                     fallen=bool(tilt > .9 or self.data.xpos[self.root][2] < .14),
                     finite=bool(np.isfinite(self.data.qpos).all() and np.isfinite(self.data.qvel).all()),
-                    max_torque_nm=float(np.max(np.abs(self.data.qfrc_actuator[self.va]))))
+                    max_torque_nm=float(np.max(np.abs(self.data.qfrc_actuator[self.va]))),
+                    head_joint_names=self.head_names, head_q_rad=self.data.qpos[self.head_qa].tolist(),
+                    head_dq_rad_s=self.data.qvel[self.head_va].tolist(),
+                    head_target_rad=self.head_target.tolist())
 
-    def render(self, width=640, height=480, *, view='follow'):
+    def render(self, width=640, height=480, *, view='follow', depth=False):
         camera = mujoco.MjvCamera()
         camera.lookat[:] = self.data.xpos[self.root]
         camera.distance, camera.azimuth, camera.elevation = .9, 130, -16
         if view == 'scene':
             camera.lookat[:] = [.2, 0, .05]
             camera.distance, camera.azimuth, camera.elevation = 1.2, 140, -45
+        elif view == 'ego':
+            camera = 'ego'
         options = mujoco.MjvOption()
         options.geomgroup[:] = [1, 1, 1, 0, 0, 0]
-        with mujoco.Renderer(self.model, width=width, height=height) as renderer:
-            renderer.update_scene(self.data, camera=camera, scene_option=options)
-            return renderer.render().copy()
+        import threading
+        key = threading.get_ident(), width, height, depth
+        if key not in self._renderers:
+            renderer = mujoco.Renderer(self.model, width=width, height=height)
+            if depth: renderer.enable_depth_rendering()
+            self._renderers[key] = renderer
+        renderer = self._renderers[key]
+        renderer.update_scene(self.data, camera=camera, scene_option=options)
+        return renderer.render().copy()
+
+    def close(self):
+        for renderer in self._renderers.values(): renderer.close()
+        self._renderers.clear()
 
 
 if __name__ == '__main__':
