@@ -7,12 +7,12 @@ import subprocess
 import threading
 import time
 
-import mujoco
 import numpy as np
 from PIL import Image
 
 from roborun_sdk.body import BaseAdapter, HeadAdapter
 from roborun_sdk.body.autonomy import function
+from .locomotion import Drive, STOP_TICKS, measured_state, pose, settled, wrap
 from .motion import MotionController
 from .physics import PhysicsRobot
 from .timing import wait_until
@@ -88,20 +88,7 @@ class Runtime:
         return self._request(name, arguments, cancelled)
 
     def _state(self):
-        r = self.physics
-        state = r.state()
-        velocity = np.zeros(6)
-        mujoco.mj_objectVelocity(r.model, r.data, mujoco.mjtObj.mjOBJ_XBODY, r.root, velocity, 1)
-        state.update(base_speed_m_s=float(np.linalg.norm(velocity[3:])), yaw_speed_rad_s=float(velocity[2]),
-                     heading_rad=float(self._heading()),
-                     maximum_joint_speed_rad_s=float(np.max(np.abs(r.data.qvel[np.r_[r.va, r.head_va]]))))
-        return state
-
-    @staticmethod
-    def _settled(state):
-        return (state['finite'] and not state['fallen'] and not state['nonfoot_contacts']
-                and state['base_speed_m_s'] < .01 and abs(state['yaw_speed_rad_s']) < .02
-                and state['maximum_joint_speed_rad_s'] < .3)
+        return measured_state(self.physics)
 
     def _image(self):
         r = self.physics
@@ -128,7 +115,7 @@ class Runtime:
         if (args['observation_id'] != self.observation_id or self.observed_revision != self.motion_revision
                 or time.monotonic() - self.observed_at > self.max_observation_age_s
                 or np.linalg.norm(self.physics.data.qpos[:2] - self.observed_pose) > .03
-                or abs(self._heading()-self.observed_heading) > .1):
+                or abs(wrap(self._heading()-self.observed_heading)) > .1):
             raise ValueError('Observation expired or is stale after motion: inspect a fresh image')
         height, width = self.depth.shape
         u, v = round(args['x']*(width-1)), round(args['y']*(height-1))
@@ -152,6 +139,7 @@ class Runtime:
             self.snapshot = self._state()
             self.ready.set()
             deadline, tick = time.monotonic(), 0
+            walking, quiet_ticks = False, 0
             while not self.shutdown.is_set():
                 wait_until(deadline)
                 now = time.monotonic()
@@ -176,9 +164,16 @@ class Runtime:
                         if job['cancelled'] is not None and job['cancelled'].is_set():
                             raise RuntimeError('The action task has ended')
                         if active: raise RuntimeError('A policy action is already running')
-                        job.update(start=self.physics.data.time, stopping=False, cancelled_by_stop=False, reached=False)
+                        job.update(start_tick=tick, stopping=False, cancelled_by_stop=False)
                         if name == 'navigate_pixel': job['target'] = self._target(args)
                         if name == 'look_direction': self.physics.set_head([args[k] for k in ('pitch_rad','yaw_rad','roll_rad')])
+                        if name == 'drive':
+                            job['drive'] = Drive(pose(self.physics), [args['forward_m_s'], args['lateral_m_s'], args['yaw_rad_s']])
+                        if name in ('drive', 'navigate_pixel'):
+                            walking = True
+                        elif name == 'gesture':
+                            walking = False
+                        quiet_ticks = 0
                         self.motion_revision += 1
                         active = job
                     except Exception as error:
@@ -186,19 +181,18 @@ class Runtime:
                 command = np.zeros(3)
                 goal = self.physics.home[self.controller.indices].copy()
                 if active:
-                    elapsed = self.physics.data.time-active['start']
+                    elapsed = (tick - active['start_tick']) * .02
                     args, name = active['arguments'], active['name']
                     if active['cancelled'] is not None and active['cancelled'].is_set():
                         active['stopping'] = True; active['cancelled_by_stop'] = True
                     duration = args.get('duration_s', .8)
-                    if elapsed >= duration: active['stopping'] = True
+                    if elapsed + 1e-9 >= duration: active['stopping'] = True
                     if not active['stopping']:
-                        if name == 'drive': command[:] = [args['forward_m_s'], args['lateral_m_s'], args['yaw_rad_s']]
+                        if name == 'drive': command = active['drive'].command(pose(self.physics), elapsed)
                         if name == 'navigate_pixel':
                             delta = active['target']-self.physics.data.qpos[:2]
                             distance = np.linalg.norm(delta)
-                            active['reached'] = bool(distance < .12)
-                            if active['reached']: active['stopping'] = True
+                            if distance < .12: active['stopping'] = True
                             else:
                                 angle = np.arctan2(delta[1],delta[0])-self._heading()
                                 angle = np.arctan2(np.sin(angle),np.cos(angle))
@@ -209,8 +203,12 @@ class Runtime:
                             names = [self.physics.names[i] for i in self.controller.indices]
                             for joint, value in [('shoulder_pitch',1.2),('shoulder_roll',.3),('elbow_pitch',.8*(.6+.4*np.sin(elapsed*5)))]:
                                 goal[names.index(side+'_'+joint+'_joint')] -= sign*value*envelope
-                state = self.controller.step(command, goal)
-                state = self._state()
+                if walking:
+                    # Leave all 23 axes with the walking actor through braking and idle.
+                    state = self.controller.walk(command)
+                else:
+                    state = self.controller.step(command, goal)
+                state = measured_state(self.physics, state)
                 self.snapshot = state
                 if state['fallen'] or not state['finite'] or state['nonfoot_contacts']:
                     raise RuntimeError('Gorino policy lost measured support')
@@ -218,16 +216,21 @@ class Runtime:
                     image = io.BytesIO()
                     Image.fromarray(self.physics.render(view='scene')).save(image, format='JPEG', quality=85)
                     self.frames.append(image.getvalue())
-                settled = self._settled(state)
-                if active and active['stopping'] and (settled or self.physics.data.time-active['start'] > active['arguments'].get('duration_s',.8)+3):
-                    result = dict(status='stopped' if active['cancelled_by_stop'] else
-                                  'incomplete' if active['name']=='navigate_pixel' and not active['reached'] else 'done',
-                                  state=state, settled=settled, measured_in_simulation=True)
+                quiet_ticks = quiet_ticks + 1 if settled(state) and (not active or active['stopping']) else 0
+                stopped = quiet_ticks >= STOP_TICKS
+                if active and active['stopping'] and (stopped or elapsed > duration + 3):
+                    result = dict(status='stopped' if active['cancelled_by_stop'] else 'done',
+                                  state=state, settled=stopped, measured_in_simulation=True)
                     if 'target' in active:
                         result['distance_to_target_m'] = float(np.linalg.norm(active['target']-self.physics.data.qpos[:2]))
-                    if not settled: result['status'] = 'failed'
+                        if result['status'] != 'stopped':
+                            result['status'] = 'done' if result['distance_to_target_m'] < .12 else 'incomplete'
+                    if 'drive' in active and not active['cancelled_by_stop']:
+                        result.update(active['drive'].result(pose(self.physics), duration))
+                        if not result['reached']: result['status'] = 'incomplete'
+                    if not stopped: result['status'] = 'failed'
                     active['result'] = result; active['done'].set(); active = None
-                if halts and settled:
+                if halts and stopped:
                     for job in halts:
                         job['result'] = dict(confirmed=True, state='stopped', measured_in_simulation=True,
                                              base_speed_m_s=state['base_speed_m_s'],

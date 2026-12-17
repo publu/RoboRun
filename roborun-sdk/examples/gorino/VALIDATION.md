@@ -3,6 +3,51 @@
 This is a simulation/software milestone. No physical Gorino, live camera or microphone was used.
 The calling conversation supplied one visual tool episode; an external provider-agent round trip is untested.
 
+## Locomotion courses
+
+December 17 UTC. [Measurements, failed trials and trace hashes](validation/locomotion-20261217.json)
+cover ten flat-floor courses with the released M3.2 biped actor, free base and actuated head.
+The simulator advances 5 ms physics steps and samples tracking and contacts every 20 ms.
+These are policy tests with predetermined commands. They require no hosted inference.
+
+| Run | Passed | Median endpoint error | 95th percentile | Slowest confirmed stop |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed home arms and raw velocity, seed 42 | 34/100 | 4.86 cm | 19.71 cm | 1.54 s, one unconfirmed |
+| Whole-body tracking, seed 42 | 100/100 | 1.38 cm | 3.43 cm | 1.00 s |
+| Whole-body tracking, seed 93017 | 300/300 | 1.37 cm | 3.56 cm | 1.02 s |
+
+The baseline reconstructs the earlier neutral arm override and raw drive commands under the same
+scoring and stop checks. No arm checkpoint is needed for these comparisons. Both batches vary
+warmup and friction, with speed, turn rate, duration or force varied where applicable. Courses
+cover forward, reverse, left and right steps, opposing pivots, S-turns, out-and-back, interrupted
+travel with restart, reduced friction and a 100 ms lateral trunk force. Each segment starts from
+its actual pose. Multi-segment trials retain the full physical state. The course runner measures
+segment errors independently, so the results do not bound accumulated long-route drift.
+
+Across 560 final segments there were zero falls or sampled non-foot floor contacts. Peak tilt
+was 0.1201 rad. Median endpoint error was 1.38 cm, p95 was 3.54 cm and worst was 4.98 cm.
+The p95 heading error was 0.0913 rad. The worst in-motion path error was 6.18 cm.
+A passing course requires finite state, tilt below 0.25 rad, no fall or non-foot floor contact,
+and measured settling within 1.5 s on each segment. Each endpoint must be within 6 cm and
+0.18 rad with at least half the requested projected progress for translations of 2 cm or more
+and turns of 0.1 rad or more. Stop requires five consecutive supported samples below 0.01 m/s
+base speed, 0.02 rad/s absolute yaw speed and 0.3 rad/s maximum joint speed.
+
+### Failures and retests
+
+- Holding the arms at home could leave the feet planted in reverse. The released actor now owns
+  the full body while walking. A first feedback variant passed 299/300 on seed 916. The reverse
+  leg of shuttle 116 missed by 6.12 cm. Removing lateral sway correction in reverse brought the
+  rerun to 300/300. The original miss remains in the receipt and the course is a regression test.
+- In a scripted `Robot.run()` test a right step stalled after a diffusion wave. A timed transfer
+  succeeded once and stalled on another run. Feedback now checks lateral travel and applies a
+  bounded yaw correction when transfer has yet to occur. Repeated alternating steps also exposed
+  leftward heading error, addressed by stronger counter-steering. All 24 varied delay and diffusion
+  seeds passed the right-step handoff test. The final HTTP run completed reverse, forward, right
+  wave, right step, left step and confirmed Stop. This checks the API with a scripted planner.
+- These results cover the tested short commands on a plane. Terrain, arbitrary command combinations,
+  independent GPT planning, physical telemetry and hardware remain unverified by this suite.
+
 ## Current: native RoboRun API autonomy
 
 The requested acceptance boundary is now the robot API, not direct calls to the simulation adapter.

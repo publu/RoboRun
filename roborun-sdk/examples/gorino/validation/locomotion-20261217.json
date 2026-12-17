@@ -1,0 +1,664 @@
+{
+  "scope": "MuJoCo M3.2. Fixed test commands, scripted API planner. No hardware or VLM inference.",
+  "matched": {
+    "seed": 42,
+    "mujoco": "4.1.0",
+    "actor_sha256": "d8452647fdd173f9fecff89b02cdfbf81958a680181c285811cc6e5e41cdee4b",
+    "fixed_arms": {
+      "episodes": 100,
+      "stable": 98,
+      "passed": 34,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "stops": 138,
+      "segments": 139,
+      "peak_tilt_rad": 0.11636783263033201,
+      "slowest_stop_s": 1.54,
+      "position_error_m": {
+        "median": 0.04864048980754552,
+        "p95": 0.19708134156342033,
+        "worst": 0.22525673581815991
+      },
+      "heading_error_rad": {
+        "median": 0.09799709253352297,
+        "p95": 0.4508704075984873,
+        "worst": 0.5963094509920784
+      },
+      "max_path_error_m": {
+        "median": 0.057376951464267995,
+        "p95": 0.19708747191099799,
+        "worst": 0.22525673581815991
+      },
+      "failed_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        28,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        68,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        88,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96
+      ]
+    },
+    "whole_body": {
+      "episodes": 100,
+      "stable": 100,
+      "passed": 100,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "stops": 140,
+      "segments": 140,
+      "peak_tilt_rad": 0.1175631523746765,
+      "slowest_stop_s": 1.0,
+      "position_error_m": {
+        "median": 0.013797791721941764,
+        "p95": 0.03426928455705761,
+        "worst": 0.04176713327286622
+      },
+      "heading_error_rad": {
+        "median": 0.04944465842838182,
+        "p95": 0.09246447847151305,
+        "worst": 0.11225066418195657
+      },
+      "max_path_error_m": {
+        "median": 0.026672706634972024,
+        "p95": 0.046498524988166486,
+        "worst": 0.05362144458294873
+      },
+      "failed_indices": []
+    }
+  },
+  "additional": {
+    "seed": 93017,
+    "mujoco": "4.1.0",
+    "actor_sha256": "d8452647fdd173f9fecff89b02cdfbf81958a680181c285811cc6e5e41cdee4b",
+    "whole_body": {
+      "episodes": 300,
+      "stable": 300,
+      "passed": 300,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "stops": 420,
+      "segments": 420,
+      "peak_tilt_rad": 0.12005679447266074,
+      "slowest_stop_s": 1.02,
+      "position_error_m": {
+        "median": 0.013744740311784586,
+        "p95": 0.035598642502731107,
+        "worst": 0.04978674180813352
+      },
+      "heading_error_rad": {
+        "median": 0.042482544692389296,
+        "p95": 0.0905084788931098,
+        "worst": 0.11855365593747393
+      },
+      "max_path_error_m": {
+        "median": 0.027230531789137064,
+        "p95": 0.04878967698599709,
+        "worst": 0.06175849296095708
+      },
+      "failed_indices": []
+    }
+  },
+  "combined": {
+    "episodes": 400,
+    "stable": 400,
+    "passed": 400,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "stops": 560,
+    "segments": 560,
+    "peak_tilt_rad": 0.12005679447266074,
+    "slowest_stop_s": 1.02,
+    "position_error_m": {
+      "median": 0.013754802412585167,
+      "p95": 0.035438655804858395,
+      "worst": 0.04978674180813352
+    },
+    "heading_error_rad": {
+      "median": 0.04376116475544056,
+      "p95": 0.09124675841449233,
+      "worst": 0.11855365593747393
+    },
+    "max_path_error_m": {
+      "median": 0.02716542091423601,
+      "p95": 0.04866912755761326,
+      "worst": 0.06175849296095708
+    },
+    "failed_indices": []
+  },
+  "original_reverse_miss": {
+    "index": 116,
+    "name": "shuttle",
+    "friction": 1.098985643810435,
+    "force_y_n": 0.0,
+    "warmup_ticks": 55,
+    "route": [
+      [
+        0.11841390919298503,
+        0,
+        0,
+        100
+      ],
+      [
+        -0.11841390919298503,
+        0,
+        0,
+        100
+      ]
+    ],
+    "segments": [
+      {
+        "position_error_m": 0.012919175859511066,
+        "heading_error_rad": 0.01057375826339291,
+        "reached": true,
+        "start": [
+          -0.00032387389473902904,
+          -5.915212805178598e-05,
+          -0.003103724690353771
+        ],
+        "end": [
+          0.2406977087665238,
+          0.011424960954029341,
+          -0.013677482953746682
+        ],
+        "max_path_error_m": 0.026394751647888917,
+        "stop_s": 0.52
+      },
+      {
+        "position_error_m": 0.061233098909561925,
+        "heading_error_rad": 0.056246211233028975,
+        "reached": false,
+        "start": [
+          0.2406977087665238,
+          0.011424960954029341,
+          -0.013677482953746682
+        ],
+        "end": [
+          0.06394353372056549,
+          0.026635315693301038,
+          -0.06992369418677566
+        ],
+        "max_path_error_m": 0.06842308310005597,
+        "stop_s": 0.86
+      }
+    ],
+    "peak_tilt_rad": 0.09128783620452643,
+    "fallen": false,
+    "nonfoot_ticks": 0,
+    "stable": true,
+    "passed": false
+  },
+  "arm_checkpoint_sha256": "418ef055f9ee1bd173a6032c4c4024ab49922dd605dcd93ce0b48e46366071ce",
+  "api_runs": [
+    {
+      "run": "gait-api",
+      "status": "failed",
+      "final_stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0018974176973786208,
+        "maximum_joint_speed_rad_s": 0.08047019858910442
+      },
+      "actions": [
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": -0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.013806022248669112,
+            "heading_error_rad": 0.025427911519040017,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.013099946879508264,
+            "heading_error_rad": 0.023400296092825918,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "gesture",
+            "arguments": {
+              "side": "right",
+              "duration_s": 3
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0,
+              "lateral_m_s": -0.03,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "incomplete",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.05878935292936857,
+            "heading_error_rad": 0.017374407522233473,
+            "reached": false
+          }
+        }
+      ],
+      "physics_sha256": "bd17e7baa7ffda9d514ca5ad0a2e3c59e8e63e4becc63c16e8ccd0e9edd14ff4"
+    },
+    {
+      "run": "gait-api-v2",
+      "status": "done",
+      "final_stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.000720047229565623,
+        "maximum_joint_speed_rad_s": 0.02071727639224827
+      },
+      "actions": [
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": -0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.013693401148065543,
+            "heading_error_rad": 0.025651057708655323,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.013019417719295998,
+            "heading_error_rad": 0.024099572072727803,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "gesture",
+            "arguments": {
+              "side": "right",
+              "duration_s": 3
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0,
+              "lateral_m_s": -0.03,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.01631325286464816,
+            "heading_error_rad": 0.05251428592731893,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0,
+              "lateral_m_s": 0.03,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.017124975510832495,
+            "heading_error_rad": 0.11277898427632368,
+            "reached": true
+          }
+        }
+      ],
+      "physics_sha256": "89e70b83c6989b2de6ef0565392a4ccf0ad8db029b3f2cf4e1f01d659dfe13f2"
+    },
+    {
+      "run": "locomotion-api",
+      "status": "failed",
+      "final_stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00045559032989322127,
+        "maximum_joint_speed_rad_s": 0.06291896281346632
+      },
+      "actions": [
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": -0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.0176234303888527,
+            "heading_error_rad": 0.027821794132596157,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.011959743258286276,
+            "heading_error_rad": 0.013669568314822605,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "gesture",
+            "arguments": {
+              "side": "right",
+              "duration_s": 3
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0,
+              "lateral_m_s": -0.03,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "incomplete",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.05807313325599604,
+            "heading_error_rad": 0.004262462382808543,
+            "reached": false
+          }
+        }
+      ],
+      "physics_sha256": "48ee3328ac79ebe9beae36040190b1febc0def929752fccd38f2888828286a86"
+    },
+    {
+      "run": "locomotion-api-final",
+      "status": "done",
+      "final_stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0006677603377959554,
+        "maximum_joint_speed_rad_s": 0.020606224846585627
+      },
+      "actions": [
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": -0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.014909218833984316,
+            "heading_error_rad": 0.030492178981303016,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0.1,
+              "lateral_m_s": 0,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.013153074374288575,
+            "heading_error_rad": 0.02335822814469389,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "gesture",
+            "arguments": {
+              "side": "right",
+              "duration_s": 3
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0,
+              "lateral_m_s": -0.03,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.015202545364884785,
+            "heading_error_rad": 0.03675365907897189,
+            "reached": true
+          }
+        },
+        {
+          "action": {
+            "name": "drive",
+            "arguments": {
+              "forward_m_s": 0,
+              "lateral_m_s": 0.03,
+              "yaw_rad_s": 0,
+              "duration_s": 2
+            }
+          },
+          "result": {
+            "status": "done",
+            "settled": true,
+            "measured_in_simulation": true,
+            "position_error_m": 0.02042500796434,
+            "heading_error_rad": 0.1282880734900472,
+            "reached": true
+          }
+        }
+      ],
+      "physics_sha256": "48b3bff4fff74a0f643b8d3dd91f25e9a4bc2ef63fac4f9433d8eaf0e8f071fb"
+    }
+  ],
+  "diffusion_handoff_seeds": {
+    "0": "passed",
+    "4": "passed",
+    "8": "passed",
+    "12": "passed",
+    "16": "passed",
+    "20": "passed",
+    "1": "passed",
+    "5": "passed",
+    "9": "passed",
+    "13": "passed",
+    "17": "passed",
+    "21": "passed",
+    "2": "passed",
+    "6": "passed",
+    "10": "passed",
+    "14": "passed",
+    "18": "passed",
+    "22": "passed",
+    "3": "passed",
+    "7": "passed",
+    "11": "passed",
+    "15": "passed",
+    "19": "passed",
+    "23": "passed"
+  },
+  "sha256": {
+    "locomotion-final/whole_body.json": "37d0270dc06d3b3f84918280ab169619885169715d411cc4abaeca112b70e206",
+    "locomotion-final/fixed_arms.json": "83dac8ef51b1b145300e8e6041e0e9d3f4804eb867b1c211b8b1ad87cf8a1cfb",
+    "locomotion-final-300/whole_body.json": "73fe6bc789632dc1cf69ba3cec871922503835876db888243db008924d1e617a",
+    "locomotion-final/courses.mp4": "d3d74e2077252e9edab586b0ca609ddde18755c655f6deb973f27b1f1f522b49",
+    "locomotion-api-final/autonomy.mp4": "5fdd4ec5292704536a4ea7be2648c99a1910fdd9acfa7816053e79cc5b651dab"
+  }
+}

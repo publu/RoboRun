@@ -5,6 +5,28 @@ Both tracks now run on the actual M3.2 model in **free-base MuJoCo dynamics**: g
 This extends Pablo's `mimicverse-m3` integration ([PR #3](https://github.com/publu/RoboRun/pull/3)).
 See [validation, including failed experiments](VALIDATION.md).
 
+## MuJoCo locomotion courses
+
+From `roborun-sdk/` after asset setup, run the policy directly without an inference service.
+Add `--video` for a 25 fps MuJoCo recording of the first ten runs (requires ffmpeg).
+
+```sh
+PYTHONPATH=src:examples .venv-gorino/bin/python -m gorino.courses \
+  --assets gorino-data/assets --episodes 100 --seed 42 --workers 4 \
+  --compare --video --out gorino-data/courses
+```
+
+Use a fresh output directory. The suite writes individual segment results and a summary.
+It exits nonzero when the new controller misses a course. Repeat with `--seed 93017 --episodes 300`
+and a different output directory for the second batch. Set `GORINO_TEST_CHECKPOINT` to the trained
+arm residual checkpoint alongside `GORINO_TEST_ASSETS` to include the gesture handoff tests.
+
+The resident simulator and synchronous adapter now leave all 23 body axes with the released
+walking actor during travel and braking. Arm diffusion takes over the 12 arm axes for a gesture.
+The simulated `drive` action tracks a body-frame arc using measured base pose. Inspect
+`position_error_m`, `heading_error_rad` and `reached` after settling. On `incomplete`, observe
+again before choosing another action. [Course results and limits](VALIDATION.md#locomotion-courses).
+
 ## Autonomous tasks through RoboRun's API
 
 This is the primary autonomy path. RoboRun hosts the VLM loop and a separate, resident 50 Hz

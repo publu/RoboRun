@@ -7,10 +7,10 @@ import io
 import re
 import time
 
-import mujoco
 import numpy as np
 from PIL import Image
 
+from .locomotion import Drive, STOP_TICKS, measured_state, pose, settled
 from .motion import MotionController
 from .physics import PhysicsRobot
 
@@ -22,6 +22,7 @@ class SimulationRobot:
         self.frames = []
         self.events = []
         self.record = record
+        self.walking = False
         self.last_observation = None
         self.observation_id = 0
 
@@ -51,9 +52,15 @@ class SimulationRobot:
         values = np.asarray([forward_m_s, lateral_m_s, yaw_rad_s, duration_s], float)
         if not np.isfinite(values).all() or np.any(np.abs(values[:3]) > [.12, .03, .4]) or not .02 <= duration_s <= 2:
             raise ValueError('Drive bounds: 0.12 m/s forward, 0.03 m/s lateral, 0.4 rad/s yaw, at most 2 seconds')
-        for _ in range(round(duration_s / .02)):
-            state = self._tick(values[:3])
-        return dict(status='done', state=state, measured_in_simulation=True)
+        drive = Drive(pose(self.physics), values[:3])
+        self.walking = True
+        for i in range(round(duration_s / .02)):
+            self._tick(drive.command(pose(self.physics), i*.02))
+        stop = self.stop()
+        result = drive.result(pose(self.physics), duration_s)
+        status = 'done' if result['reached'] else 'incomplete'
+        return dict(status=status if stop['confirmed_in_simulation'] else 'failed', state=self.physics.state(),
+                    measured_in_simulation=True, stop=stop, **result)
 
     def look_direction(self, pitch_rad, yaw_rad, roll_rad=0):
         if not self.physics.head_names:
@@ -77,22 +84,25 @@ class SimulationRobot:
         distance = np.linalg.norm(target[:2] - self.physics.data.qpos[:2])
         if not np.isfinite(target).all() or abs(target[2]) > .04 or not .08 < distance < 1.5:
             raise ValueError('Selected pixel must be nearby walkable ground')
-        reached = False
+        self.walking = True
         for _ in range(round(duration_s / .02)):
             delta = target[:2] - self.physics.data.qpos[:2]
             distance = np.linalg.norm(delta)
             if distance < .12:
-                reached = True; break
+                break
             R = self.physics.data.xmat[self.physics.root].reshape(3, 3)
             heading = np.arctan2(R[1, 0], R[0, 0])
             angle = np.arctan2(delta[1], delta[0]) - heading
             angle = np.arctan2(np.sin(angle), np.cos(angle))
             self._tick((min(.08, .5 * distance) * max(0., np.cos(angle)), 0, np.clip(angle, -.3, .3)))
-        return dict(status='done' if reached else 'incomplete', target_from_depth_m=target.tolist(),
-                    distance_to_target_m=float(distance), stop=self.stop())
+        stop = self.stop()
+        distance = np.linalg.norm(target[:2] - self.physics.data.qpos[:2])
+        status = 'done' if distance < .12 else 'incomplete'
+        return dict(status=status if stop['confirmed_in_simulation'] else 'failed',
+                    target_from_depth_m=target.tolist(), distance_to_target_m=float(distance), stop=stop)
 
     def _tick(self, command=(0, 0, 0), goal=None):
-        state = self.controller.step(command, goal)
+        state = self.controller.walk(command) if self.walking else self.controller.step(command, goal)
         if self.record and len(self.physics.history) % 5 == 0:
             self.frames.append(Image.fromarray(self.physics.render(view='scene')))
         if state['fallen'] or not state['finite'] or state['nonfoot_contacts']:
@@ -106,15 +116,14 @@ class SimulationRobot:
         if state['fallen'] or not state['finite'] or state['nonfoot_contacts']:
             r.data.ctrl[:] = 0
             return dict(status='failed', confirmed_in_simulation=False, torque_command='off', state=state)
+        quiet = 0
         for _ in range(150):
-            state = self._tick()
-            velocity = np.zeros(6)
-            mujoco.mj_objectVelocity(r.model, r.data, mujoco.mjtObj.mjOBJ_XBODY, r.root, velocity, 1)
-            max_joint_speed = max(np.abs(state['dq_rad_s'] + state.get('head_dq_rad_s', [])))
-            if max_joint_speed < .3 and np.linalg.norm(velocity[3:]) < .02 and np.linalg.norm(velocity[:3]) < .1:
+            state = measured_state(r, self._tick())
+            quiet = quiet + 1 if settled(state) else 0
+            if quiet >= STOP_TICKS:
                 result = dict(status='stopped', confirmed_in_simulation=True, simulation_time_s=state['t'],
-                              max_joint_speed_rad_s=float(max_joint_speed),
-                              base_speed_m_s=float(np.linalg.norm(velocity[3:])))
+                              max_joint_speed_rad_s=state['maximum_joint_speed_rad_s'],
+                              base_speed_m_s=state['base_speed_m_s'])
                 self.events.append(result)
                 return result
         return dict(status='unconfirmed', confirmed_in_simulation=False, state=state)
@@ -130,19 +139,19 @@ class SimulationRobot:
         if not match and not wave and prompt not in commands:
             raise ValueError('Unsupported simulation skill; read robot_status for supported actions')
         started, deadline = self.physics.data.time, time.monotonic() + timeout
-        reached = False
-        for i in range(round(duration_s / .02)):
+        self.walking = not wave
+        drive = Drive(pose(self.physics), commands[prompt]) if prompt in commands else None
+        for i in range(max(1, round(duration_s / .02))):
             if time.monotonic() >= deadline:
                 self.stop()
                 raise TimeoutError('Simulation action exceeded its wall-clock deadline')
             goal = self.physics.home[self.controller.indices].copy()
-            command = commands.get(prompt, (0, 0, 0))
+            command = drive.command(pose(self.physics), i*.02) if drive else (0, 0, 0)
             if match:
                 target = np.array(self.physics.markers[match[1]])
                 delta = target - self.physics.data.qpos[:2]
                 distance = np.linalg.norm(delta)
                 if distance < .12:
-                    reached = True
                     break
                 rotation = self.physics.data.xmat[self.physics.root].reshape(3, 3)
                 heading = np.arctan2(rotation[1, 0], rotation[0, 0])
@@ -160,11 +169,19 @@ class SimulationRobot:
                 goal[names.index(side + '_elbow_pitch_joint')] -= sign * .8 * envelope * (.6 + .4 * np.sin(i * .02 * 5))
             self._tick(command, goal)
         state = self.physics.state()
-        result = dict(status='done' if not match or reached else 'incomplete', action=prompt,
+        result = dict(status='done', action=prompt,
                       elapsed_simulation_s=state['t'] - started, state=state,
                       diffusion_ticks=self.controller.diffusion_steps, measured_in_simulation=True)
-        if match:
-            result['distance_to_marker_m'] = float(np.linalg.norm(target - np.array(state['xyz'][:2])))
         result['stop'] = self.stop()
+        if match:
+            result['distance_to_marker_m'] = float(np.linalg.norm(target - pose(self.physics)[:2]))
+            if result['distance_to_marker_m'] >= .12:
+                result['status'] = 'incomplete'
+        if drive:
+            result.update(drive.result(pose(self.physics), duration_s))
+            if not result['reached']:
+                result['status'] = 'incomplete'
+        if not result['stop']['confirmed_in_simulation']:
+            result['status'] = 'failed'
         self.events.append(result)
         return result

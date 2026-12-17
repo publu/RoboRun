@@ -1,7 +1,7 @@
 """Reference-conditioned arm diffusion, sharing a free-base walking controller.
 
-The DDPM owns 12 arm motor targets; the published ONNX actor owns the remaining
-11 body targets. This hybrid does not replace the walking actor with diffusion.
+During gestures the DDPM owns 12 arm motor targets and the ONNX actor owns
+the remaining 11. During locomotion the ONNX actor controls all 23 axes.
 Training examples are actions actually executed in MuJoCo, with measured states.
 """
 import argparse
@@ -102,6 +102,12 @@ class MotionController:
         self.reference = robot.data.qpos[robot.qa][self.indices].copy()
         self.diffusion_steps = 0
         self.projected_channels = 0
+
+    def walk(self, command):
+        """Use the complete walking actor and synchronize arm references for the next gesture."""
+        state = self.robot.step(command)
+        self.reference[:] = self.robot.target[self.indices]
+        return state
 
     def step(self, command=(0, 0, 0), goal=None):
         goal = self.robot.home[self.indices] if goal is None else np.asarray(goal, float)
