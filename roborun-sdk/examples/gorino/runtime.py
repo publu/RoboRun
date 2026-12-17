@@ -14,7 +14,7 @@ from PIL import Image
 from roborun_sdk.body import BaseAdapter, HeadAdapter
 from roborun_sdk.body.autonomy import function
 from .locomotion import Drive, STOP_TICKS, measured_state, pose, settled, wrap
-from .follow import Tracking, target_xy
+from .visual_track import VisualTrack, candidates
 from .motion import MotionController
 from .physics import PhysicsRobot
 from .timing import wait_until
@@ -32,7 +32,9 @@ class Runtime:
                       dict(pitch_rad=number(-.52, .52), yaw_rad=number(-.52, .52), roll_rad=number(-.27, .31))),
              function('navigate_pixel', 'Approach visible ground chosen in the current head RGB-D image. Re-observe if incomplete.',
                       dict(x=number(0, 1), y=number(0, 1), observation_id=dict(type='integer'), duration_s=number(.02, 4))),
-             function('follow', 'Follow a single visible person in an otherwise clear scene. Use 540 seconds for an open-ended request. Stops on loss. Distances in meters.',
+             function('follow_selected', 'Follow one person from follow_candidates by candidate_id. Only use when the prompt and image clearly identify which one. Use 540 seconds for an open-ended request.',
+                      dict(standoff_m=number(.55, 1.25), duration_s=number(.5, 540), observation_id=dict(type='integer'), candidate_id=dict(type='integer', minimum=0))),
+             function('follow', 'Follow the only visible person. If multiple candidates are visible use follow_selected. Use 540 seconds for an open-ended request. Stops on loss. Distances in meters.',
                       dict(standoff_m=number(.55, 1.25), duration_s=number(.5, 540), observation_id=dict(type='integer'))),
              function('express', 'Compose one upper-body gesture and return to rest. Per arm, forward raises in front, outward spreads sideways, bend flexes elbow. Use radians, zero for unused axes. Head nod and shake angles are oscillation amplitudes.',
                       dict(left_forward=number(0, 1.15), left_outward=number(0, 1.15), left_bend=number(0, .9),
@@ -46,6 +48,7 @@ class Runtime:
             raise ValueError('Observation age limit must be in (0,60] seconds')
         self.max_observation_age_s = max_observation_age_s
         self.assets, self.checkpoint, self.seed = assets, checkpoint, seed
+        self.verify_clothing = None
         self.record = record
         self.preview = False
         self.preview_frame = None
@@ -72,7 +75,7 @@ class Runtime:
         job = dict(name=name, arguments=arguments or {}, cancelled=cancelled, done=threading.Event())
         if name == 'halt': self.brake.set()
         self.requests.put(job)
-        timeout = arguments['duration_s'] + 15 if name == 'follow' else 15
+        timeout = arguments['duration_s'] + 15 if name in ('follow', 'follow_selected') else 15
         if not job['done'].wait(timeout):
             self.brake.set()
             raise TimeoutError('Policy owner did not answer within its action timeout')
@@ -110,6 +113,7 @@ class Runtime:
         cam = r.model.camera('ego').id
         self.camera_position = r.data.cam_xpos[cam].copy()
         self.camera_rotation = r.data.cam_xmat[cam].reshape(3, 3).copy()
+        self.visible = candidates(rgb, self.depth, self.camera_position, self.camera_rotation)
         self.observation_id += 1
         self.observed_revision = self.motion_revision
         self.observed_at = time.monotonic()
@@ -118,6 +122,7 @@ class Runtime:
         image = io.BytesIO(); Image.fromarray(rgb).save(image, format='JPEG')
         return dict(jpeg=image.getvalue(), observation_id=self.observation_id, acquired_at_s=time.monotonic(),
                     simulation_time_s=float(r.data.time), width=rgb.shape[1], height=rgb.shape[0],
+                    follow_candidates=[c.describe(i) for i,c in enumerate(self.visible)],
                     camera='head_rgbd', measured_in_simulation=True, physical_hardware=False,
                     diffusion_arm_control=self.controller.policy is not None, state=self._state())
 
@@ -184,16 +189,23 @@ class Runtime:
                             raise RuntimeError('The action task has ended')
                         if active: raise RuntimeError('A policy action is already running')
                         job.update(start_tick=tick, stopping=False, cancelled_by_stop=False)
-                        if name == 'follow':
+                        if name in ('follow', 'follow_selected'):
                             self._check_observation(args)
-                            if target_xy(self.depth, self.camera_position, self.camera_rotation) is None:
-                                raise ValueError('No single upright target in that view')
-                            job['tracker'] = Tracking(args['standoff_m'])
+                            index = args.get('candidate_id', 0)
+                            if index >= len(self.visible) or (name == 'follow' and len(self.visible) != 1):
+                                raise ValueError('Select one visible person from a fresh observation')
+                            anchor = self.visible[index]
+                            if anchor.ambiguous or any(c is not anchor and np.linalg.norm(c.color-anchor.color) < .075
+                                                       for c in self.visible):
+                                raise ValueError('Cannot distinguish similar clothing. Ask for a clear view.')
+                            job['quiet'] = 0
+                            job['tracker'] = VisualTrack(anchor, args['standoff_m'],
+                                                         time.monotonic()-self.observed_at, self.verify_clothing)
                         if name == 'navigate_pixel': job['target'] = self._target(args)
                         if name == 'look_direction': self.physics.set_head([args[k] for k in ('pitch_rad','yaw_rad','roll_rad')])
                         if name == 'drive':
                             job['drive'] = Drive(pose(self.physics), [args['forward_m_s'], args['lateral_m_s'], args['yaw_rad_s']])
-                        if name in ('drive', 'navigate_pixel', 'follow'):
+                        if name in ('drive', 'navigate_pixel', 'follow', 'follow_selected'):
                             walking = True
                         elif name in ('gesture', 'express'):
                             walking = False
@@ -218,14 +230,16 @@ class Runtime:
                         self.physics.set_head([0, 0, 0])
                     if not active['stopping']:
                         if name == 'drive': command = active['drive'].command(pose(self.physics), elapsed)
-                        if name == 'follow':
+                        if name in ('follow', 'follow_selected'):
                             tracker = active['tracker']
+                            active['quiet'] = active['quiet'] + 1 if settled(self.snapshot) else 0
                             if (tick-active['start_tick']) % 5 == 0:
                                 r = self.physics
                                 depth = r.render(width=320, height=240, view='ego', depth=True)
                                 cam = r.model.camera('ego').id
-                                target = target_xy(depth, r.data.cam_xpos[cam], r.data.cam_xmat[cam].reshape(3,3))
-                                tracker.update(target, pose(r))
+                                rgb = r.render(width=320, height=240, view='ego')
+                                visible = candidates(rgb, depth, r.data.cam_xpos[cam], r.data.cam_xmat[cam].reshape(3,3))
+                                tracker.update(visible, pose(r), active['quiet'] >= STOP_TICKS)
                             command = tracker.command
                             if tracker.lost:
                                 active['stopping'] = True
@@ -289,9 +303,13 @@ class Runtime:
                             for i, j in enumerate(self.controller.indices)}
                         result['peak_absolute_head_rad'] = active['head_excursion'].tolist()
                     if 'tracker' in active:
-                        result.update(active['tracker'].report())
+                        tracker = active['tracker']
+                        tracker.close()
+                        if not active['cancelled_by_stop'] and tracker.status != 'tracking' and not tracker.lost:
+                            tracker.fail('Follow ended without a confirmed target')
+                        result.update(tracker.report())
                         if result['lost'] and not active['cancelled_by_stop']:
-                            result.update(status='failed', reason='Target lost or ambiguous. Stopped tracking.')
+                            result.update(status='failed', reason=tracker.reason)
                     if 'target' in active:
                         result['distance_to_target_m'] = float(np.linalg.norm(active['target']-self.physics.data.qpos[:2]))
                         if result['status'] != 'stopped':
@@ -315,6 +333,8 @@ class Runtime:
             for job in halts: job['error'] = error; job['done'].set()
         finally:
             self.ready.set()
+            if active and 'tracker' in active:
+                active['tracker'].close()
             while True:
                 try: job = self.requests.get_nowait()
                 except queue.Empty: break
@@ -376,13 +396,13 @@ class GorinoBody:
     profile = 'gorino_m32'
 
     def __init__(self, profile, assets, checkpoint=None, vlm_model=None, vlm_base_url=None, vlm_key_file=None,
-                 record_dir=None, pedestrian=False):
+                 record_dir=None, pedestrian=False, crossing=False):
         from .app_server import AppServerPlanner
-        from .pedestrian import pedestrian as walker
+        from .pedestrian import crossing as walkers, pedestrian as walker
         self.record_dir = Path(record_dir) if record_dir else None
         if self.record_dir: self.record_dir.mkdir(parents=True,exist_ok=False)
         self.runtime = Runtime(assets, checkpoint, record=bool(record_dir),
-                               visual_fixture=walker if pedestrian else None)
+                               visual_fixture=walkers if crossing else walker if pedestrian else None)
         self.base, self.head = self.runtime.base, self.runtime.head
         self.base.autonomy_controller = self.runtime
         self.base.app_server_planner = AppServerPlanner

@@ -35,6 +35,82 @@ interrupted. All twelve returned measured final Stop. No fall or non-foot floor 
   of limited depth precision. An initial unrelated rover test selected Linux EGL. The macOS
   rerun used `MUJOCO_GL=cgl`.
 
+### Following through a crossing
+
+December 17 UTC. [Trial data and trace hashes](validation/follow-lock-20261217.json) ·
+[Try it with GPT](README.md#following-through-a-crossing) · [Controller](visual_track.py).
+
+The earlier depth-only failures below motivated a fixed color reference and motion checks.
+The controller sees the simulated head camera, its calibration and odometry. Only the renderer
+and offline scorer use the scripted positions. The walkers have no collision geometry.
+
+| Direct MuJoCo trial | Runs | Outcome |
+| --- | ---: | --- |
+| Solo, separate walkers, same-depth crossing | 12 | Tracked blue for 70 of 70 samples per run |
+| Closer walker blocking view, or original absent for 0.9 s | 8 | Paused and resumed on blue |
+| Replacement in place or after walking 32 cm alongside | 8 | Braked on disappearance and ended with loss |
+| Second blue walker visible | 4 | Stopped on ambiguity |
+
+All 32 met their scenario criteria with measured Stop, no falls and no non-foot floor contacts.
+Peak tracked position error against the original fixture center was 17.9 cm or less. The earlier
+build passed 27/32. Three trials saw no target after selection and two rejected partial views as
+lookalikes. The rerun explicitly included all capsules in depth rendering and used the central
+96% of each cluster to estimate its span. The same-depth crossing allows silhouettes to pass
+through each other. The four variants include repeated controls and vary color or side where
+applicable. This small synthetic set cannot estimate a real-world switch rate.
+
+From `roborun-sdk/`, run a single trial as follows. A rejection counts as a pass only when the
+specified scene requires a stop at the known time. Use a new output location for each batch.
+
+```sh
+PYTHONPATH=src:examples .venv-gorino/bin/python -m gorino.follow_trials \
+  --assets gorino-data/assets --checkpoint gorino-data/arm-diffusion.pt \
+  --out gorino-data/follow-check --case blocked --variant 0
+```
+
+**Signed-in app server.** In a separate RoboRun HTTP run GPT selected blue trousers from
+two visible figures for 20 seconds. A green passerby crossed after four seconds of following.
+The local controller braked. During the 4.70 s GPT fabric comparison, measured base speed
+stayed below 0.00030 m/s. Gorino resumed, advanced 1.10 m in total and finished at a
+1.003 m estimated range with Stop confirmed. The direct trials above used no model.
+
+**Longer runs.** In an early version the walkers reversed at 25 s and obstructed the robot.
+It stopped at 32.82 s. A straight-path prototype reached the end of both a 65 s local test and
+a 60 s GPT test while blocked. Both stopped and reported failure. The current crossing route
+continues forward, with a crossing every 12 s. A 60 s GPT run advanced 2.53 m and resumed
+four times. It too ended during a crossing with no confirmed target. Timed actions keep their
+deadline through pauses and report failure when the view is still uncertain at the end.
+
+**Interrupting with a new prompt.** In one continuous HTTP session the open-ended instruction
+selected a 540 s follow. After five resumptions the operator script requested a right-handed
+wave during an outstanding clothing check. The console confirmed the previous stop and
+submitted the new task in 0.18 s while the robot was already stationary. The subsequent
+three-second wave moved the right shoulder by 0.923 rad and elbow by 0.575 rad. Both tasks
+returned measured Stop. This one handoff does not bound stopping latency while walking.
+
+**Repeated crossings.** The 92 s app-server trial advanced 4.23 m. It resumed eight times
+and finished at a measured surface range of 1.043 m. Seven clothing checks accounted for
+29.4 s of that interval. The robot was tracking on 535 of 920 camera updates. While tracking,
+the largest error from the blue figure's center was 17.9 cm. Final Stop was confirmed with
+base speed 0.000152 m/s. No falls or non-foot floor contacts were observed. Separately, when
+asked to follow one of two people without specifying which, GPT asked for clarification
+without issuing any motion. RoboRun marked that request failed pending a new prompt.
+
+### Following with distractors
+
+December 17 UTC. The original [follow controller](follow.py) tracked a single cluster of depth points
+above the floor. It could not identify people. In the earlier GPT follow trial the base advanced
+1.06 m. [Four direct MuJoCo probes](validation/follow-distraction-20261217.json) tested the
+unchanged controller with the visual walker and a green copy. Each case ran once after about
+0.8 s of settling. An earlier immediate-start attempt rejected the initial view in the pair case.
+
+- The lone walker stayed tracked across 70 samples. Adding a second figure 85 cm to the side at
+  simulation time 2 s triggered a lost-target stop. The robot settled by 2.58 s.
+- With the second figure 32 cm to the side at 2 s and the original removed at 3.4 s, the robot
+  followed the remaining figure and reported success. The final heading was −0.432 rad versus
+  +0.012 rad in the control. Replacing the original at the same location and then moving the
+  replacement sideways also went undetected. No claim of identity retention is supported.
+
 ## Locomotion courses
 
 December 17 UTC. [Measurements, failed trials and trace hashes](validation/locomotion-20261217.json)

@@ -129,6 +129,8 @@ class Autonomy:
         self.api = None
         if not hasattr(body, 'http_events'): body.http_events = deque(maxlen=2000)
         controller.http_events = body.http_events
+        if hasattr(controller, 'verify_clothing'):
+            controller.verify_clothing = getattr(planner, 'verify_clothing', None)
 
     def start(self, prompt):
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 4000:
@@ -156,7 +158,7 @@ class Autonomy:
     def _call(self, rec, method, path, body=None):
         from ..client import Robot
         timeout = 15
-        if body and body.get('name') == 'follow':
+        if body and body.get('name') in ('follow', 'follow_selected'):
             timeout += min(540, max(0, body['arguments'].get('duration_s', 0)))
         robot = Robot(self.api, timeout=timeout)
         with robot._open(method, path, body, headers={'X-Roborun-Task': rec['id']}) as response:

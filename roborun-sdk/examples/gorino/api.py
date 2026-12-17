@@ -52,11 +52,12 @@ class RunningAPI:
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--assets', required=True); p.add_argument('--checkpoint'); p.add_argument('--out', help='Optional rolling ten-minute capture directory')
+    p.add_argument('--crossing', action='store_true', help='Add two walkers with periodic crossings')
     p.add_argument('--pedestrian', action='store_true', help='Include a moving simulated walker')
     p.add_argument('--port', type=int, default=8120); p.add_argument('--planner', choices=['responses','relay','app-server'], default='responses')
     p.add_argument('--model'); p.add_argument('--seconds', type=float, default=600)
     args = p.parse_args()
-    from .pedestrian import pedestrian
+    from .pedestrian import crossing, pedestrian
     if args.planner == 'app-server':
         from .app_server import AppServerPlanner
         planner = AppServerPlanner(args.model)
@@ -66,7 +67,7 @@ if __name__ == '__main__':
     else:
         planner = InferenceRelay()
     api = RunningAPI(args.assets, args.checkpoint, planner=planner, port=args.port, out=args.out, seconds=args.seconds,
-                     visual_fixture=pedestrian if args.pedestrian else None)
+                     visual_fixture=crossing if args.crossing else pedestrian if args.pedestrian else None)
     ended = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: ended.set())
     signal.signal(signal.SIGTERM, lambda *_: ended.set())

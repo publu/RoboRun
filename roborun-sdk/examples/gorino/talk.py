@@ -14,7 +14,7 @@ from roborun_sdk.client import Robot
 
 from .api import RunningAPI
 from .app_server import AppServerPlanner, infer, object_schema
-from .pedestrian import pedestrian
+from .pedestrian import crossing, pedestrian
 
 
 def transcribe(path, model, cancelled):
@@ -130,8 +130,13 @@ def console(session, args, runtime):
                 if frame is not None:
                     image = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
                     state = runtime.snapshot
-                    label = 'Listening / transcribing' if speech and not speech.is_set() else (
-                        'Following' if state.get('follow') else 'Working' if session.active else 'Ready')
+                    label = 'Working' if session.active else 'Ready'
+                    if state.get('follow'):
+                        label = {'tracking': 'Following', 'holding': 'Waiting for a clear view',
+                                 'verifying': 'Checking clothing', 'lost': 'Target lost',
+                                 'acquiring': 'Finding the walker'}[state['follow']['lock']]
+                    if speech and not speech.is_set():
+                        label = 'Listening / transcribing'
                     cv2.putText(image, label, (14, 30), cv2.FONT_HERSHEY_SIMPLEX, .65, (194,255,165), 2)
                     cv2.imshow(title, image)
                 key = cv2.waitKey(1) & 255
@@ -191,6 +196,7 @@ def main():
     p.add_argument('--out', help='Optional rolling ten-minute trace and video')
     p.add_argument('--port', type=int, default=8120)
     p.add_argument('--model', help='App-server model override')
+    p.add_argument('--crossing', action='store_true', help='Add two walkers with periodic crossings')
     p.add_argument('--pedestrian', action='store_true')
     p.add_argument('--mic-seconds', type=float, default=4)
     p.add_argument('--preview', action='store_true', help='Show robot and head camera side by side')
@@ -203,7 +209,7 @@ def main():
         if not args.speak:
             p.error('Install say or espeak for --speak')
     api = RunningAPI(args.assets, args.checkpoint, planner=AppServerPlanner(args.model), port=args.port,
-                     out=args.out, visual_fixture=pedestrian if args.pedestrian else None)
+                     out=args.out, visual_fixture=crossing if args.crossing else pedestrian if args.pedestrian else None)
     try:
         print('Gorino simulation', api.address, flush=True)
         console(Dialogue(Robot(api.address, timeout=20)), args, api.runtime)

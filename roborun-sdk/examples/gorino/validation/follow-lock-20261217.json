@@ -1,0 +1,1265 @@
+{
+  "controller_trials": [
+    {
+      "case": "blocked",
+      "variant": 0,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 54,
+      "held_samples": 13,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.000504409675020807,
+        "maximum_joint_speed_rad_s": 0.12749750567574894
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "ddc16dd9a757ca4f14f05cd44a1922bb629ee561de3a8db5dbaa50e3eda43782",
+      "ticks": 421,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5731651468930058,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "blocked",
+      "variant": 1,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 54,
+      "held_samples": 13,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00023561950997505877,
+        "maximum_joint_speed_rad_s": 0.09139011397136658
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "dc4ef18874c4287b0f65d125c91153599d4b645861f1587c6a0fcc60df995bd9",
+      "ticks": 418,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5736294545875414,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "blocked",
+      "variant": 2,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 54,
+      "held_samples": 13,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.000509897450986817,
+        "maximum_joint_speed_rad_s": 0.12563284992692025
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "b7fa439bdd1f83d1b4e1a8ae2f26e63598be8f9a2b80b52c2dc4de410bf629b6",
+      "ticks": 420,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5738162926756675,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "blocked",
+      "variant": 3,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 54,
+      "held_samples": 13,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00023561950997505877,
+        "maximum_joint_speed_rad_s": 0.09139011397136658
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "9b0b7f60c48b4eff95fd7c94c7afc1506cd51ab37f40c9b7a562ccedf59353e2",
+      "ticks": 418,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5736294545875414,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "control",
+      "variant": 0,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00018331614822474586,
+        "maximum_joint_speed_rad_s": 0.12830325581708807
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "a52a63d6d2da8e96c149d762315cd72cab97987d71a369725ac1a5e30fc973ad",
+      "ticks": 422,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6218159532330062,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "control",
+      "variant": 1,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.000613004394182313,
+        "maximum_joint_speed_rad_s": 0.11433959385090578
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "518060132ba52ed5b13f5ec3f63ac9cec46569d683934d22e9d35ed161111c48",
+      "ticks": 420,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6269929104658909,
+      "peak_target_error_m": 0.17372183810029046,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "control",
+      "variant": 2,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0008489905856737493,
+        "maximum_joint_speed_rad_s": 0.1121428410813054
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "e8c431161bb7846b0f3950b24025b20035ea1e3877ded907bb6b32265a8905b5",
+      "ticks": 421,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.627287259198099,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "control",
+      "variant": 3,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00018331614822474586,
+        "maximum_joint_speed_rad_s": 0.12830325581708807
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "a52a63d6d2da8e96c149d762315cd72cab97987d71a369725ac1a5e30fc973ad",
+      "ticks": 422,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6218159532330062,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "cross",
+      "variant": 0,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00020775802861049358,
+        "maximum_joint_speed_rad_s": 0.12256621922988466
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "8e24c1cb17522904c8e39cc7ae1f9d39395e605cd9c0c31decc697b300bb78ca",
+      "ticks": 427,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6167585272601391,
+      "peak_target_error_m": 0.17813354259813255,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "cross",
+      "variant": 1,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0010981018549257517,
+        "maximum_joint_speed_rad_s": 0.08380014840683396
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "1595d3b150d93c81256188971046a3891d15daaa7a6dc77cb14e51bb79add1a2",
+      "ticks": 423,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6229027564270863,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "cross",
+      "variant": 2,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0001831359494885457,
+        "maximum_joint_speed_rad_s": 0.1224002846406203
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "5bb557642a8fd9295b972fcdc5c71db979c743597bde06d7aeae55b3f6978cad",
+      "ticks": 424,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6153873028804109,
+      "peak_target_error_m": 0.17802157853748574,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "cross",
+      "variant": 3,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0009499980983632747,
+        "maximum_joint_speed_rad_s": 0.11151180063038985
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "0ab6e13ac1c0dee3f77c1ae2a54b28be56d008a689e02effb7c6245b47d4b06e",
+      "ticks": 420,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6230038474068468,
+      "peak_target_error_m": 0.17372183810029046,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "lookalike",
+      "variant": 0,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0006487916270800892,
+        "maximum_joint_speed_rad_s": 0.11064765514522383
+      },
+      "hold_reason": "Multiple similar-looking targets. Select the person again.",
+      "frames": 13,
+      "physics_sha256": "4f65da13cd358044e65c3a75de571feb5c6f779df87fff8960b6792a9beafdcf",
+      "ticks": 132,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13574955983191478,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "lookalike",
+      "variant": 1,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0006997848284639301,
+        "maximum_joint_speed_rad_s": 0.11070800614677055
+      },
+      "hold_reason": "Multiple similar-looking targets. Select the person again.",
+      "frames": 13,
+      "physics_sha256": "c540b6c55215d61be3ed8b452df992951aa9f770d4f5a504bb2c239eae1cae8c",
+      "ticks": 131,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13573921901801106,
+      "peak_target_error_m": 0.17372183810029046,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "lookalike",
+      "variant": 2,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0006268499172138132,
+        "maximum_joint_speed_rad_s": 0.13252496643851036
+      },
+      "hold_reason": "Multiple similar-looking targets. Select the person again.",
+      "frames": 13,
+      "physics_sha256": "131aa0dc7681a3c2edb46e7d87526f9f3c586a314bb7e0e6adf05e100894ce40",
+      "ticks": 129,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13547282426545498,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "lookalike",
+      "variant": 3,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0006487916270800892,
+        "maximum_joint_speed_rad_s": 0.11064765514522383
+      },
+      "hold_reason": "Multiple similar-looking targets. Select the person again.",
+      "frames": 13,
+      "physics_sha256": "4f65da13cd358044e65c3a75de571feb5c6f779df87fff8960b6792a9beafdcf",
+      "ticks": 132,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13574955983191478,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "pair",
+      "variant": 0,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 26,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00018236513017771212,
+        "maximum_joint_speed_rad_s": 0.021711260434406306
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 56,
+      "physics_sha256": "f624cebe000b41979a3a1f6c88678224c71909b267389c8ba3bd064adf4bfdfa",
+      "ticks": 327,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.28936518686707835,
+      "peak_target_error_m": 0.17427878211230113,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "pair",
+      "variant": 1,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 26,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00023062650391749974,
+        "maximum_joint_speed_rad_s": 0.02165031955982792
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 56,
+      "physics_sha256": "8521af134d3651fd6f13274340381ff9901ee07c5ea639bee34dbe43da5b59ea",
+      "ticks": 323,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.289471586282777,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "pair",
+      "variant": 2,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 26,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00023062650391749974,
+        "maximum_joint_speed_rad_s": 0.02165031955982792
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 56,
+      "physics_sha256": "1f3932382e102cdf84321464f7b4da507ffe94105dea2838b3bbef0a927aa88b",
+      "ticks": 323,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.289471586282777,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "pair",
+      "variant": 3,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 26,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00023062650391749974,
+        "maximum_joint_speed_rad_s": 0.02165031955982792
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 56,
+      "physics_sha256": "274a5352d7c6190fd7e6e60673855a91e977ef4c387f83d5b5dfc4c2a13b34ef",
+      "ticks": 323,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.289471586282777,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "return",
+      "variant": 0,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 58,
+      "held_samples": 9,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00016262838517938662,
+        "maximum_joint_speed_rad_s": 0.12380218846264077
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "2c6e9bfcd2dfeb98fdfa34e98342a8bd1545a742a807f1083aaade8e1fc8588d",
+      "ticks": 423,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5905370710080885,
+      "peak_target_error_m": 0.17372183810029046,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "return",
+      "variant": 1,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 58,
+      "held_samples": 9,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00018240496920636902,
+        "maximum_joint_speed_rad_s": 0.1247575645769421
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "18c42901c0b5e4407fe85cedf1fbc553905f41634cfb9184316fed3e9f0cd77b",
+      "ticks": 425,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5924800650542648,
+      "peak_target_error_m": 0.1743196605701379,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "return",
+      "variant": 2,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 58,
+      "held_samples": 9,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00016262838517938662,
+        "maximum_joint_speed_rad_s": 0.12380218846264077
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "2c6e9bfcd2dfeb98fdfa34e98342a8bd1545a742a807f1083aaade8e1fc8588d",
+      "ticks": 423,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5905370710080885,
+      "peak_target_error_m": 0.17372183810029046,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "return",
+      "variant": 3,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 58,
+      "held_samples": 9,
+      "reacquisitions": 1,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00022148047917013892,
+        "maximum_joint_speed_rad_s": 0.1281718463771199
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "48b5b30c31f689455e2d820cd32ea83e7a6b7e81bcc209ede80b38c9e2ef1322",
+      "ticks": 424,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.5911865759706947,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "selected",
+      "variant": 0,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0008800167861922135,
+        "maximum_joint_speed_rad_s": 0.11391906435273454
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "95604c9a5c47bfda1faf94236ab802f265e09a45d84addbecfee9b17bc45a573",
+      "ticks": 422,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.627707276693485,
+      "peak_target_error_m": 0.1743196605701379,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "selected",
+      "variant": 1,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.000784904001962983,
+        "maximum_joint_speed_rad_s": 0.1067284467078451
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "cc55225020a017059bb703179dbdd10f10c950d017ec7b4321feb5570048ff6a",
+      "ticks": 423,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.6293409273783127,
+      "peak_target_error_m": 0.17427878211230113,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "selected",
+      "variant": 2,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0008489905856737493,
+        "maximum_joint_speed_rad_s": 0.1121428410813054
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "90a018eb0d69e21725b8a479a72b7a68bac9d83d57dc814c9c8d93d9746ce2f3",
+      "ticks": 421,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.627287259198099,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "selected",
+      "variant": 3,
+      "status": "done",
+      "passed": true,
+      "tracking_samples": 70,
+      "held_samples": 0,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0008489905856737493,
+        "maximum_joint_speed_rad_s": 0.1121428410813054
+      },
+      "hold_reason": "",
+      "frames": 70,
+      "physics_sha256": "90a018eb0d69e21725b8a479a72b7a68bac9d83d57dc814c9c8d93d9746ce2f3",
+      "ticks": 421,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.627287259198099,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "swap",
+      "variant": 0,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0002433590298137774,
+        "maximum_joint_speed_rad_s": 0.02210721556627862
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 42,
+      "physics_sha256": "0b4b3b1b0b03b17a27ec097dbaea3f580e9bc727b450b87b10196c323bea83c5",
+      "ticks": 253,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13666163981708998,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "swap",
+      "variant": 1,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00019589526591094923,
+        "maximum_joint_speed_rad_s": 0.022366762239417096
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 42,
+      "physics_sha256": "0220c96a53e47c8d838c797e2b82b4852ba5c4e682dff5d6ea387fabd7a583a2",
+      "ticks": 255,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13682774956853344,
+      "peak_target_error_m": 0.17397366588383414,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "swap",
+      "variant": 2,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00019516189947893514,
+        "maximum_joint_speed_rad_s": 0.022357136530058275
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 42,
+      "physics_sha256": "14d0e10a24d6fe6677c163c00ba71a27830b036249110930a1be263ea96487b8",
+      "ticks": 254,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13681525862769026,
+      "peak_target_error_m": 0.17372183810029046,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    },
+    {
+      "case": "swap",
+      "variant": 3,
+      "status": "failed",
+      "passed": true,
+      "tracking_samples": 12,
+      "held_samples": 30,
+      "reacquisitions": 0,
+      "stop": {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0002433590298137774,
+        "maximum_joint_speed_rad_s": 0.02210721556627862
+      },
+      "hold_reason": "Original clothing no longer visible",
+      "frames": 42,
+      "physics_sha256": "0b4b3b1b0b03b17a27ec097dbaea3f580e9bc727b450b87b10196c323bea83c5",
+      "ticks": 253,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "final_x_m": 0.13666163981708998,
+      "peak_target_error_m": 0.17452453519096459,
+      "verification_s": 0.0,
+      "max_verifying_base_m_s": null,
+      "tasks": []
+    }
+  ],
+  "early_failures": [
+    "blocked-0",
+    "blocked-3",
+    "selected-1",
+    "swap-0",
+    "swap-2"
+  ],
+  "follow-gpt-final": {
+    "physics_sha256": "fea03a7b8c0954f4a2a546c4d0d5e70ab836108986b3419c70c2a54915c11357",
+    "ticks": 1578,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": 1.1030551742645731,
+    "peak_target_error_m": 0.17870748223597852,
+    "verification_s": 4.7,
+    "max_verifying_base_m_s": 0.0002903825396851278,
+    "tasks": [
+      {
+        "prompt": "Follow the walker wearing blue pants for 20 seconds. Ignore the green passerby, wait if blocked and continue behind the original walker when clear. Then stop.",
+        "status": "done",
+        "message": "Followed the walker in blue pants for 20 seconds, waited when blocked, and resumed behind the original walker. Stopped about 1 meter behind them.",
+        "actions": [
+          {
+            "action": {
+              "name": "follow_selected",
+              "arguments": {
+                "standoff_m": 1.0,
+                "duration_s": 20,
+                "observation_id": 3,
+                "candidate_id": 0
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true,
+              "tracking_samples": 141,
+              "lost": false,
+              "initial_range_m": 1.3617483603698484,
+              "last_range_m": 1.0029831789596548,
+              "target_displacement_m": 0.7840911761751442,
+              "standoff_m": 1.0,
+              "lock": "tracking",
+              "hold_reason": "",
+              "held_samples": 9,
+              "reacquisitions": 1,
+              "visual_checks": 1,
+              "distractor_samples": 196,
+              "frames": 200,
+              "target_xy_m": [
+                2.103274304693523,
+                0.1732570593965979
+              ]
+            }
+          }
+        ],
+        "stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00014536776454773367,
+          "maximum_joint_speed_rad_s": 0.022658470901319575
+        }
+      }
+    ]
+  },
+  "follow-gpt-long": {
+    "physics_sha256": "14129c33e9cbfb7d98266f406a6b74cfe1eee875cda40cce06a66fdb4b4df8b9",
+    "ticks": 3308,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": 2.721820199425055,
+    "peak_target_error_m": 0.18710826965334093,
+    "verification_s": 20.0,
+    "max_verifying_base_m_s": 0.0007451416349459858,
+    "tasks": [
+      {
+        "prompt": "Follow the walker wearing blue pants for 60 seconds. Ignore the green passerby, wait if blocked and continue behind the original walker when clear. Then stop.",
+        "status": "failed",
+        "message": "Follow ended without a confirmed target",
+        "actions": [
+          {
+            "action": {
+              "name": "follow_selected",
+              "arguments": {
+                "standoff_m": 1.0,
+                "duration_s": 60,
+                "observation_id": 3,
+                "candidate_id": 0
+              }
+            },
+            "result": {
+              "status": "failed",
+              "settled": true,
+              "measured_in_simulation": true,
+              "tracking_samples": 343,
+              "lost": true,
+              "initial_range_m": 1.4093017588598646,
+              "last_range_m": 1.0573401905186692,
+              "target_displacement_m": 2.4176025450536907,
+              "standoff_m": 1.0,
+              "lock": "lost",
+              "hold_reason": "Follow ended without a confirmed target",
+              "held_samples": 42,
+              "reacquisitions": 5,
+              "visual_checks": 5,
+              "distractor_samples": 583,
+              "frames": 600,
+              "target_xy_m": [
+                3.7655653055153433,
+                -0.015937743896470742
+              ],
+              "reason": "Follow ended without a confirmed target"
+            }
+          }
+        ],
+        "stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00016302160862223462,
+          "maximum_joint_speed_rad_s": 0.1144958290779358
+        }
+      }
+    ]
+  },
+  "follow-gpt-60": {
+    "physics_sha256": "22190c9723e2325f2b241eafdb65476e2ecb0fd15c7bdc4d80db19d6704a11f4",
+    "ticks": 3355,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": 2.5285373417562855,
+    "peak_target_error_m": 0.17854945668926048,
+    "verification_s": 14.2,
+    "max_verifying_base_m_s": 0.001053516482471444,
+    "tasks": [
+      {
+        "prompt": "Follow the walker wearing blue pants for 60 seconds. Ignore the green passerby, wait if blocked and continue behind the original walker when clear. Then stop.",
+        "status": "failed",
+        "message": "Follow ended without a confirmed target",
+        "actions": [
+          {
+            "action": {
+              "name": "follow_selected",
+              "arguments": {
+                "standoff_m": 1.21,
+                "duration_s": 60,
+                "observation_id": 3,
+                "candidate_id": 0
+              }
+            },
+            "result": {
+              "status": "failed",
+              "settled": true,
+              "measured_in_simulation": true,
+              "tracking_samples": 409,
+              "lost": true,
+              "initial_range_m": 1.3109667620437317,
+              "last_range_m": 1.2490378837422396,
+              "target_displacement_m": 2.4662920598635987,
+              "standoff_m": 1.21,
+              "lock": "lost",
+              "hold_reason": "Follow ended without a confirmed target",
+              "held_samples": 36,
+              "reacquisitions": 4,
+              "visual_checks": 3,
+              "distractor_samples": 582,
+              "frames": 600,
+              "target_xy_m": [
+                3.7567799845909216,
+                -0.06706795346700291
+              ],
+              "reason": "Follow ended without a confirmed target"
+            }
+          }
+        ],
+        "stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00021910524297748488,
+          "maximum_joint_speed_rad_s": 0.023108148045563937
+        }
+      }
+    ]
+  },
+  "follow-dialogue-final": {
+    "physics_sha256": "a1669dc8ec2d8afbfa8104a0b73ca83b1d32be75978a920596d3cf2052b06915",
+    "ticks": 4019,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": 2.7211791919348784,
+    "peak_target_error_m": 0.17856644256987106,
+    "verification_s": 18.48,
+    "max_verifying_base_m_s": 0.0003903960447534337,
+    "tasks": [
+      {
+        "prompt": "Now stop walking and wave with your right arm.",
+        "status": "done",
+        "message": "I stopped walking and waved with my right arm.",
+        "actions": [
+          {
+            "action": {
+              "name": "gesture",
+              "arguments": {
+                "side": "right",
+                "duration_s": 3
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true,
+              "peak_arm_change_rad": {
+                "right_shoulder_pitch_joint": 0.9226362174767241,
+                "right_shoulder_roll_joint": 0.21354482939357247,
+                "right_shoulder_yaw_joint": 0.00706618978754614,
+                "right_elbow_pitch_joint": 0.5753262087323965,
+                "right_wrist_yaw_joint": 0.0027777638531202298,
+                "right_wrist_roll_joint": 0.00902751814277183,
+                "left_shoulder_pitch_joint": 0.015400957186912513,
+                "left_shoulder_roll_joint": 4.2482395571377674e-05,
+                "left_shoulder_yaw_joint": 6.984828426914724e-05,
+                "left_elbow_pitch_joint": 0.030172706478444764,
+                "left_wrist_yaw_joint": 0.014749770916700732,
+                "left_wrist_roll_joint": 0.00043259099476267594
+              },
+              "peak_absolute_head_rad": [
+                0.006057350988269796,
+                0.0005382814389060214,
+                0.0007078488508657968
+              ]
+            }
+          }
+        ],
+        "stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00022949821498983715,
+          "maximum_joint_speed_rad_s": 0.02104313397531351
+        }
+      },
+      {
+        "prompt": "Follow the person in blue trousers about one meter back until I ask you to stop.",
+        "status": "stopped",
+        "message": "Body action ended stopped",
+        "actions": [
+          {
+            "action": {
+              "name": "follow_selected",
+              "arguments": {
+                "standoff_m": 1,
+                "duration_s": 540,
+                "observation_id": 2,
+                "candidate_id": 0
+              }
+            },
+            "result": {
+              "status": "stopped",
+              "settled": true,
+              "measured_in_simulation": true,
+              "tracking_samples": 355,
+              "lost": false,
+              "initial_range_m": 1.3118496844783842,
+              "last_range_m": 1.0492165856873295,
+              "target_displacement_m": 2.469418276051835,
+              "standoff_m": 1,
+              "lock": "verifying",
+              "hold_reason": "Original clothing no longer visible",
+              "held_samples": 45,
+              "reacquisitions": 5,
+              "visual_checks": 5,
+              "distractor_samples": 569,
+              "frames": 604,
+              "target_xy_m": [
+                3.7615950907614115,
+                -0.022040339334296215
+              ]
+            }
+          }
+        ],
+        "stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00017966936131730673,
+          "maximum_joint_speed_rad_s": 0.02273445551320369
+        }
+      }
+    ]
+  },
+  "follow-gpt-92": {
+    "physics_sha256": "0846131c8c0b2189ea0420875e709df0b9c9b8c755c0b06dbb5a2a7c2f52b7c3",
+    "ticks": 5337,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": 4.231690338684308,
+    "peak_target_error_m": 0.17880714210985815,
+    "verification_s": 29.4,
+    "max_verifying_base_m_s": 0.0008684914891994194,
+    "tasks": [
+      {
+        "prompt": "Follow the walker wearing blue pants for 92 seconds at about one meter. Ignore the green passerby, wait if blocked and continue behind the original walker when clear. Then stop.",
+        "status": "done",
+        "message": "Followed the walker in blue pants for 92 seconds, waited when blocked, and resumed behind the original walker. Stopped about 1.04 meters behind them.",
+        "actions": [
+          {
+            "action": {
+              "name": "follow_selected",
+              "arguments": {
+                "standoff_m": 1,
+                "duration_s": 92,
+                "observation_id": 3,
+                "candidate_id": 0
+              }
+            },
+            "result": {
+              "status": "done",
+              "settled": true,
+              "measured_in_simulation": true,
+              "tracking_samples": 535,
+              "lost": false,
+              "initial_range_m": 1.378874234048784,
+              "last_range_m": 1.04278875256477,
+              "target_displacement_m": 3.889613608101308,
+              "standoff_m": 1,
+              "lock": "tracking",
+              "hold_reason": "",
+              "held_samples": 64,
+              "reacquisitions": 8,
+              "visual_checks": 7,
+              "distractor_samples": 899,
+              "frames": 920,
+              "target_xy_m": [
+                5.264279138777282,
+                0.08536598309907464
+              ]
+            }
+          }
+        ],
+        "stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00015171047586873092,
+          "maximum_joint_speed_rad_s": 0.023351925488010114
+        }
+      }
+    ]
+  },
+  "follow-clarify": {
+    "physics_sha256": "e50eaff410daeca196870b877d20f5c155f99b82cb6fb7583f7bc492096096a1",
+    "ticks": 363,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": -0.0006129109857971833,
+    "peak_target_error_m": null,
+    "verification_s": 0.0,
+    "max_verifying_base_m_s": null,
+    "tasks": [
+      {
+        "prompt": "Follow one of those two people.",
+        "status": "failed",
+        "message": "Which person should I follow\u2014the one in blue on the left or the one in green on the right?",
+        "actions": [],
+        "stop": {
+          "confirmed": true,
+          "state": "stopped",
+          "measured_in_simulation": true,
+          "base_speed_m_s": 0.00011907096085309446,
+          "maximum_joint_speed_rad_s": 0.02142570555967061
+        }
+      }
+    ]
+  },
+  "earlier_turnaround": {
+    "physics_sha256": "c7d934f8bff46fc10dc28ff0d0c5b6f0788aa087b728120a9853dd73fe63072a",
+    "ticks": 1647,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": 1.2539539514834528,
+    "verification_s": 0.0,
+    "max_verifying_base_m_s": null,
+    "tasks": []
+  },
+  "outbound_prototype": {
+    "physics_sha256": "7dca1e38d2faae59ed10e56f765dd6c07e40d2016bc7cc5aafafe070c90ea28a",
+    "ticks": 3300,
+    "falls": 0,
+    "nonfoot_ticks": 0,
+    "final_x_m": 2.8409289020455675,
+    "peak_target_error_m": 0.18955603012027403,
+    "verification_s": 0.0,
+    "max_verifying_base_m_s": null,
+    "tasks": []
+  }
+}

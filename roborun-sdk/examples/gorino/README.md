@@ -42,10 +42,30 @@ receipts and the previous three tasks' prompts and action choices. This assumes 
 per running service. Selected audio is sent to the model for transcription. Each decision
 uses an ephemeral thread. RoboRun validates the returned action and owns all movement.
 The process stays available between tasks. The task limit remains 600 seconds and the longest
-follow action is 540 seconds. Following uses 10 Hz depth tracking of a single isolated upright
-shape on clear ground. The optional walker is a non-colliding visual fixture. This is not
-identity tracking, obstacle avoidance or a physical robot deployment. No target, an abrupt
-jump or ambiguous geometry ends tracking. The robot does not autonomously reacquire a person.
+follow action is 540 seconds.
+
+### Following through a crossing
+
+Replace `--pedestrian` with `--crossing` in the console or API command, or set `crossing: true`
+on the simulated `GorinoBody`. The two walkers start moving away immediately. Ask early,
+while they are in view. For example, “Follow the walker in blue pants for twenty seconds,
+wait if blocked, then stop.” Try “Now wave with your right arm” during the walk.
+The console interrupts the old task and waits for measured Stop before starting the new one.
+
+GPT sees the head image with candidate positions and clothing colors. The `follow_selected`
+action takes a candidate ID scoped to that observation. Plain `follow` requires exactly one
+candidate. The local controller compares visible lower-body color and motion at 10 Hz while
+the balance policy runs at 50 Hz. A missing match or an obstruction immediately requests
+zero velocity. Reacquisition needs four consistent observations and five settled control
+ticks. With the app-server planner, seven or more missed observations also trigger a comparison
+of two masked fabric samples by GPT. Motion stays paused while that check runs. A rejected or
+expired check, 30 missed samples without resuming, or multiple matching figures ends the
+action. The caller must explicitly request a new follow after loss.
+
+The walkers are non-colliding render fixtures. Matching clothing can fool the tracker, especially
+if two people exchange places out of view. Clutter can look like clothing. The range estimate
+uses visible surfaces. This test covers neither general obstacle avoidance nor hardware use.
+See [results and limitations](VALIDATION.md#following-through-a-crossing).
 
 Without `--out`, the resident simulator retains five seconds of physics and timing history.
 With `--out NEW_DIRECTORY` it saves the last ten simulated minutes of physics, timing and video

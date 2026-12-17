@@ -1,4 +1,6 @@
 """Use the signed-in Codex app server as an image-to-JSON planner over private stdio."""
+import base64
+import io
 import json
 from pathlib import Path
 import queue
@@ -105,12 +107,55 @@ def infer(inputs, schema, instructions, model, cancelled, deadline):
             proc.stdout.close()
 
 
+class ClothingCheck:
+    """Asynchronous visual veto. The local tracker alone owns the brake."""
+    def __init__(self, before, after, model):
+        self.cancelled = threading.Event()
+        self.finished = threading.Event()
+        self.confirmed = False
+        self.deadline = time.monotonic()+15
+        threading.Thread(target=self._check, args=(before, after, model),
+                         name='gorino-clothing-check', daemon=True).start()
+
+    def _check(self, before, after, model):
+        from PIL import Image
+        try:
+            inputs = [dict(type='text', text='Compare the two masked fabric patches, original then current.')]
+            for patch in (before, after):
+                stream = io.BytesIO()
+                image = Image.fromarray(patch)
+                image.resize((image.width*5, image.height*5)).save(stream, format='PNG')
+                encoded = base64.b64encode(stream.getvalue()).decode()
+                inputs.append(dict(type='image',url='data:image/png;base64,'+encoded))
+            result = infer(inputs, object_schema(consistent=dict(type='boolean')),
+                           'Compare only the visible clothing color and material. Ignore black background, '
+                           'lighting, pose and scale changes. Return false for a mismatch or unclear evidence. '
+                           'Do not infer identity or use tools.', model, self.cancelled, self.deadline)
+            self.confirmed = result.get('consistent') is True
+        except Exception:
+            self.confirmed = False
+        finally:
+            self.finished.set()
+
+    def cancel(self):
+        self.cancelled.set()
+
+    def done(self):
+        return self.finished.is_set() or time.monotonic() >= self.deadline
+
+    def result(self):
+        return self.confirmed and not self.cancelled.is_set() and time.monotonic() < self.deadline
+
+
 class AppServerPlanner:
     name = 'codex-app-server'
     conversational = True
 
     def __init__(self, model=None):
         self.model = model
+
+    def verify_clothing(self, before, after):
+        return ClothingCheck(before, after, self.model)
 
     def next(self, request, cancelled, deadline):
         observation = request['observation'].copy()
@@ -126,6 +171,9 @@ Return the single next action as JSON. The recent tasks are conversational conte
 Resolve references such as "the other one" from that context. Do not repeat prior instructions.
 For questions answer via finish, using only what you actually know or can observe. Never invoke external tools. Use measured action feedback
 for movements that are invisible to the head camera. For open-ended follow, continue tracking
-until interrupted or lost. If tracking is lost, end with failed and explain why.''',
+until interrupted or lost. If tracking is lost, end with failed and explain why.
+For multiple visible walkers choose follow_selected using the candidate_id from the current observation.
+Match the requested clothing or screen position. Never pick arbitrarily. If the request is ambiguous,
+ask which one via finish without moving. Report a lost lock honestly and never restart on a replacement.''',
                        self.model, cancelled, min(deadline, time.monotonic()+50))
         return result['action']
