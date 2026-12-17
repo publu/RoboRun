@@ -1,0 +1,711 @@
+{
+  "backend": "codex app-server via stdio, installed CLI 0.178.0, signed-in default model",
+  "scope": "Free-base M3.2 MuJoCo. No physical robot or live microphone. Independent model calls through the task API.",
+  "actor_sha256": "d8452647fdd173f9fecff89b02cdfbf81958a680181c285811cc6e5e41cdee4b",
+  "arm_checkpoint_sha256": "418ef055f9ee1bd173a6032c4c4024ab49922dd605dcd93ce0b48e46366071ce",
+  "speech_input": {
+    "source": "synthetic macOS say WAV, 16 kHz mono",
+    "sha256": "88b1770b7279b636b4a05ecd5304632bd007088df7ad3410733432db128d230d"
+  },
+  "sessions": [
+    {
+      "name": "first",
+      "measured_ticks": 1617,
+      "simulation_s": 32.33999999999809,
+      "peak_tilt_rad": 0.1493147206035465,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "physics_sha256": "9bd70f3f283ffe01e44ab5530c5034cf06d1b6e27dec4b1c1784935094c14fd7",
+      "tasks_sha256": "fcba85581c73ce6a639cd6f394acd3f22ac8025bf839df688b5e14664fc2a11c",
+      "tasks": [
+        {
+          "prompt": "Give me a wave with your right arm.",
+          "status": "done",
+          "seconds": 18.531557083129883,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.00012448162249250095,
+            "maximum_joint_speed_rad_s": 0.021464593890490435
+          },
+          "message": "I waved with my right arm! \ud83d\udc4b",
+          "steps": [
+            {
+              "action": {
+                "name": "gesture",
+                "arguments": {
+                  "side": "right",
+                  "duration_s": 3
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true
+              },
+              "time_s": 12.34000000000053,
+              "xyz_m": [
+                -0.013293123050523086,
+                0.005537073998541659,
+                0.24342875288692467
+              ]
+            }
+          ]
+        },
+        {
+          "prompt": "Take a couple of steps straight ahead, about 15 centimeters. Then stand still.",
+          "status": "done",
+          "seconds": 13.176676034927368,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.00014010217629392496,
+            "maximum_joint_speed_rad_s": 0.022894082435197124
+          },
+          "message": "Moved forward about 15 centimeters and am now standing still.",
+          "steps": [
+            {
+              "action": {
+                "name": "drive",
+                "arguments": {
+                  "forward_m_s": 0.1,
+                  "lateral_m_s": 0,
+                  "yaw_rad_s": 0,
+                  "duration_s": 1.5
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "position_error_m": 0.013424256087472955,
+                "heading_error_rad": 0.06374621433319676,
+                "reached": true
+              },
+              "time_s": 25.419999999999227,
+              "xyz_m": [
+                0.14589251898138417,
+                -0.0037495838884176124,
+                0.24287526624602174
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "context",
+      "measured_ticks": 2656,
+      "simulation_s": 53.12000000000872,
+      "peak_tilt_rad": 0.10348668120662823,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "physics_sha256": "18738b6ef79a88b567cfa9e54aa30481d220c6b5c78aaa272a1c41b4e0b3fcd9",
+      "tasks_sha256": "34641fdc95a7c5e9853f4def1819155e01a2bbcd80550935de859c71186ce023",
+      "tasks": [
+        {
+          "prompt": "I'd love a friendly wave with your left arm.",
+          "status": "done",
+          "seconds": 13.45000410079956,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.00018750194985459252,
+            "maximum_joint_speed_rad_s": 0.02198673141644778
+          },
+          "message": "I gave you a friendly wave with my left arm! \ud83d\udc4b",
+          "steps": [
+            {
+              "action": {
+                "name": "gesture",
+                "arguments": {
+                  "side": "left",
+                  "duration_s": 3
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "peak_arm_change_rad": {
+                  "right_shoulder_pitch_joint": 2.5658619537960448e-05,
+                  "right_shoulder_roll_joint": 0.0003093067039799183,
+                  "right_shoulder_yaw_joint": 8.342633859292903e-06,
+                  "right_elbow_pitch_joint": 3.0077433727432323e-05,
+                  "right_wrist_yaw_joint": 1.5229826647290542e-07,
+                  "right_wrist_roll_joint": 2.173394597459967e-06,
+                  "left_shoulder_pitch_joint": 0.9752800929644138,
+                  "left_shoulder_roll_joint": 0.2276024738398087,
+                  "left_shoulder_yaw_joint": 0.00018919608163847634,
+                  "left_elbow_pitch_joint": 0.5607249152076292,
+                  "left_wrist_yaw_joint": 6.997700382385791e-06,
+                  "left_wrist_roll_joint": 8.339217706241275e-05
+                },
+                "peak_absolute_head_rad": [
+                  0.001851309126780582,
+                  1.897785119867273e-05,
+                  2.5603999080347365e-05
+                ]
+              },
+              "time_s": 8.359999999999907,
+              "xyz_m": [
+                -0.008028190574590758,
+                -0.0005883282096392849,
+                0.24305354291234071
+              ]
+            }
+          ]
+        },
+        {
+          "prompt": "Now the other one.",
+          "status": "done",
+          "seconds": 19.807498931884766,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.0001448538882808463,
+            "maximum_joint_speed_rad_s": 0.021577845835009053
+          },
+          "message": "I waved with my right arm! \ud83d\udc4b",
+          "steps": [
+            {
+              "action": {
+                "name": "gesture",
+                "arguments": {
+                  "side": "right",
+                  "duration_s": 3
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "peak_arm_change_rad": {
+                  "right_shoulder_pitch_joint": 0.8978057987773044,
+                  "right_shoulder_roll_joint": 0.22793475426911303,
+                  "right_shoulder_yaw_joint": 0.00020699364317855462,
+                  "right_elbow_pitch_joint": 0.6094555730675236,
+                  "right_wrist_yaw_joint": 6.835537796807473e-06,
+                  "right_wrist_roll_joint": 8.07769825028409e-05,
+                  "left_shoulder_pitch_joint": 0.1367800567217446,
+                  "left_shoulder_roll_joint": 0.005801023349776072,
+                  "left_shoulder_yaw_joint": 3.819080583755685e-05,
+                  "left_elbow_pitch_joint": 0.055199282762249904,
+                  "left_wrist_yaw_joint": 2.1948602358869483e-06,
+                  "left_wrist_roll_joint": 2.672290808342011e-05
+                },
+                "peak_absolute_head_rad": [
+                  0.004652815411696436,
+                  0.000735355708885273,
+                  0.0009018796720396884
+                ]
+              },
+              "time_s": 25.619999999999187,
+              "xyz_m": [
+                -0.011620327529865089,
+                0.0033318242197226183,
+                0.2433853785686972
+              ]
+            }
+          ]
+        },
+        {
+          "prompt": "Spread both arms out to your sides while nodding yes, then relax.",
+          "status": "done",
+          "seconds": 18.90899920463562,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.00015041052808324452,
+            "maximum_joint_speed_rad_s": 0.02134417656532605
+          },
+          "message": "I spread both arms out while nodding yes, then relaxed back to rest.",
+          "steps": [
+            {
+              "action": {
+                "name": "express",
+                "arguments": {
+                  "left_forward": 0,
+                  "left_outward": 1.15,
+                  "left_bend": 0,
+                  "right_forward": 0,
+                  "right_outward": 1.15,
+                  "right_bend": 0,
+                  "nod": 0.3,
+                  "shake": 0,
+                  "duration_s": 3.5
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "peak_arm_change_rad": {
+                  "right_shoulder_pitch_joint": 0.03241008872793938,
+                  "right_shoulder_roll_joint": 0.9154901724747933,
+                  "right_shoulder_yaw_joint": 0.0021801590817820404,
+                  "right_elbow_pitch_joint": 0.012477643832312757,
+                  "right_wrist_yaw_joint": 0.003972468683076636,
+                  "right_wrist_roll_joint": 0.0013810220863433695,
+                  "left_shoulder_pitch_joint": 0.0017160253856033786,
+                  "left_shoulder_roll_joint": 0.9129085159285963,
+                  "left_shoulder_yaw_joint": 0.0009875933323433284,
+                  "left_elbow_pitch_joint": 0.014707216369071421,
+                  "left_wrist_yaw_joint": 0.0013283180450912816,
+                  "left_wrist_roll_joint": 0.0012143797091673056
+                },
+                "peak_absolute_head_rad": [
+                  0.3042428140397112,
+                  0.000277506410432363,
+                  0.00043087598865519644
+                ]
+              },
+              "time_s": 44.88000000000451,
+              "xyz_m": [
+                -0.0015395638677788285,
+                -0.00028845984487787146,
+                0.2432347454288276
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "follow",
+      "measured_ticks": 1341,
+      "simulation_s": 26.81999999999895,
+      "peak_tilt_rad": 0.0869699471413489,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "physics_sha256": "498354141cf2a9fb52d71f53d0935c62ccf5834dbd7347f7811541ca23d6140f",
+      "tasks_sha256": "1bca2e6f32fe9c8c569f1f2c2d33ac54e62ddc70707f1e022dff848f7a215b32",
+      "tasks": [
+        {
+          "prompt": "Tag along behind the person in front of you for 12 seconds. Keep about 70 cm back, then stop.",
+          "status": "done",
+          "seconds": 26.203876972198486,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.0001745777246389579,
+            "maximum_joint_speed_rad_s": 0.023339576583848207
+          },
+          "message": "Followed the person for 12 seconds and stopped about 73 cm behind them.",
+          "steps": [
+            {
+              "action": {
+                "name": "follow",
+                "arguments": {
+                  "standoff_m": 0.7,
+                  "duration_s": 12,
+                  "observation_id": 2
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "tracking_samples": 120,
+                "lost": false,
+                "initial_range_m": 1.3655133279637293,
+                "last_range_m": 0.7291878608811135,
+                "target_displacement_m": 0.5481046203818278,
+                "standoff_m": 0.7
+              },
+              "time_s": 18.62000000000058,
+              "xyz_m": [
+                1.0586896026992516,
+                -0.0031277754946208098,
+                0.24241812974002852
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "continuous",
+      "measured_ticks": 2741,
+      "simulation_s": 54.82000000000959,
+      "peak_tilt_rad": 0.1488869315631184,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "physics_sha256": "4b5b002315459806f09215ec61e03fe781e5b902a2f1e26885321bb870234eef",
+      "tasks_sha256": "e5654e898f746cc366cd018ed3a064e34a872d872410783407d798cc4a4c1a3c",
+      "tasks": [
+        {
+          "prompt": "Give me a wave with your right arm.",
+          "status": "done",
+          "seconds": 14.558746099472046,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.00012383783149574483,
+            "maximum_joint_speed_rad_s": 0.021471403717586768
+          },
+          "message": "I waved with my right arm! \ud83d\udc4b",
+          "steps": [
+            {
+              "action": {
+                "name": "gesture",
+                "arguments": {
+                  "side": "right",
+                  "duration_s": 3
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "peak_arm_change_rad": {
+                  "right_shoulder_pitch_joint": 0.898895856330048,
+                  "right_shoulder_roll_joint": 0.22825926962804383,
+                  "right_shoulder_yaw_joint": 0.00019751538706613836,
+                  "right_elbow_pitch_joint": 0.5555066239902048,
+                  "right_wrist_yaw_joint": 7.074832416859525e-06,
+                  "right_wrist_roll_joint": 8.377227417637077e-05,
+                  "left_shoulder_pitch_joint": 0.0005506224740534221,
+                  "left_shoulder_roll_joint": 0.0005107329861918503,
+                  "left_shoulder_yaw_joint": 1.5840338208894522e-05,
+                  "left_elbow_pitch_joint": 0.00013884931594340677,
+                  "left_wrist_yaw_joint": 7.987700998222323e-07,
+                  "left_wrist_roll_joint": 1.0015175045379902e-05
+                },
+                "peak_absolute_head_rad": [
+                  0.004345804834409411,
+                  0.0010087115680964607,
+                  0.0011366307468136248
+                ]
+              },
+              "time_s": 13.780000000000754,
+              "xyz_m": [
+                -0.013272736175630817,
+                0.005850057263810117,
+                0.24343124850434356
+              ]
+            }
+          ]
+        },
+        {
+          "prompt": "Follow the person in front of you until I tell you to stop.",
+          "status": "stopped",
+          "seconds": 11.020122051239014,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.0011929886991868188,
+            "maximum_joint_speed_rad_s": 0.05831433646723032
+          },
+          "message": "Body action ended stopped",
+          "steps": [
+            {
+              "action": {
+                "name": "follow",
+                "arguments": {
+                  "standoff_m": 1.232,
+                  "duration_s": 540,
+                  "observation_id": 4
+                }
+              },
+              "result": {
+                "status": "stopped",
+                "settled": true,
+                "measured_in_simulation": true,
+                "tracking_samples": 44,
+                "lost": false,
+                "initial_range_m": 2.0612539326314248,
+                "last_range_m": 1.4533220179115949,
+                "target_displacement_m": 0.3422276702735356,
+                "standoff_m": 1.232
+              },
+              "time_s": 30.97999999999812,
+              "xyz_m": [
+                0.4831555695994176,
+                0.026880492038759723,
+                0.24272056849383838
+              ]
+            }
+          ]
+        },
+        {
+          "prompt": "Actually, stop following and just nod yes for me.",
+          "status": "done",
+          "seconds": 19.158525943756104,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.00014758965843841645,
+            "maximum_joint_speed_rad_s": 0.022508254733979584
+          },
+          "message": "Stopped following and nodded yes.",
+          "steps": [
+            {
+              "action": {
+                "name": "express",
+                "arguments": {
+                  "left_forward": 0,
+                  "left_outward": 0,
+                  "left_bend": 0,
+                  "right_forward": 0,
+                  "right_outward": 0,
+                  "right_bend": 0,
+                  "nod": 0.3,
+                  "shake": 0,
+                  "duration_s": 3
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "peak_arm_change_rad": {
+                  "right_shoulder_pitch_joint": 0.016494966853190837,
+                  "right_shoulder_roll_joint": 0.005879775138419065,
+                  "right_shoulder_yaw_joint": 0.027793765578630003,
+                  "right_elbow_pitch_joint": 0.013061658164053622,
+                  "right_wrist_yaw_joint": 0.013799803250090115,
+                  "right_wrist_roll_joint": 0.0349859096552175,
+                  "left_shoulder_pitch_joint": 0.01954410401199982,
+                  "left_shoulder_roll_joint": 0.008227090871864129,
+                  "left_shoulder_yaw_joint": 0.0040073006789211885,
+                  "left_elbow_pitch_joint": 0.01648117158515572,
+                  "left_wrist_yaw_joint": 0.03928639123067357,
+                  "left_wrist_roll_joint": 0.022373251106533258
+                },
+                "peak_absolute_head_rad": [
+                  0.30348243307221207,
+                  0.0005490731479576649,
+                  0.0008688353840384804
+                ]
+              },
+              "time_s": 44.50000000000431,
+              "xyz_m": [
+                0.4831679076445791,
+                0.02557729062987001,
+                0.24293854829385678
+              ]
+            }
+          ]
+        },
+        {
+          "prompt": "Turn left and wave.",
+          "status": "stopped",
+          "seconds": 1.1670010089874268,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.0001491136016856848,
+            "maximum_joint_speed_rad_s": 0.022815617955419157
+          },
+          "message": "App-server inference cancelled or expired",
+          "steps": []
+        }
+      ]
+    },
+    {
+      "name": "native/runtime",
+      "measured_ticks": 1513,
+      "simulation_s": 30.259999999998264,
+      "peak_tilt_rad": 0.08926857090488242,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "physics_sha256": "263a824148caafa9b772d72bc88e4a038cdd95befc4390980cdc14815156c4ac",
+      "tasks_sha256": "1dcfcf4a60f067747da8ba64df97cc20bead9895e2a358e56666acde9c3b4f0c",
+      "tasks": [
+        {
+          "prompt": "Show me you can multitask. Take one short step forward, then shake your head no.",
+          "status": "done",
+          "seconds": 30.192978858947754,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.00015955220665477135,
+            "maximum_joint_speed_rad_s": 0.022736371148349824
+          },
+          "message": "I took a short step forward, then shook my head no.",
+          "steps": [
+            {
+              "action": {
+                "name": "drive",
+                "arguments": {
+                  "forward_m_s": 0.12,
+                  "lateral_m_s": 0,
+                  "yaw_rad_s": 0,
+                  "duration_s": 0.5
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "position_error_m": 0.007908503762304415,
+                "heading_error_rad": 0.11319380332784675,
+                "reached": true
+              },
+              "time_s": 9.320000000000057,
+              "xyz_m": [
+                0.06313843870292862,
+                0.00652233750174774,
+                0.24264655477025937
+              ]
+            },
+            {
+              "action": {
+                "name": "express",
+                "arguments": {
+                  "left_forward": 0,
+                  "left_outward": 0,
+                  "left_bend": 0,
+                  "right_forward": 0,
+                  "right_outward": 0,
+                  "right_bend": 0,
+                  "nod": 0,
+                  "shake": 0.4,
+                  "duration_s": 3
+                }
+              },
+              "result": {
+                "status": "done",
+                "settled": true,
+                "measured_in_simulation": true,
+                "peak_arm_change_rad": {
+                  "right_shoulder_pitch_joint": 0.0229657830556194,
+                  "right_shoulder_roll_joint": 0.017251283229967752,
+                  "right_shoulder_yaw_joint": 0.022340846263749103,
+                  "right_elbow_pitch_joint": 0.0032490504656184083,
+                  "right_wrist_yaw_joint": 0.012123816425702242,
+                  "right_wrist_roll_joint": 0.033379318798891146,
+                  "left_shoulder_pitch_joint": 0.007560447994625005,
+                  "left_shoulder_roll_joint": 0.010151059656362739,
+                  "left_shoulder_yaw_joint": 0.005660903793755612,
+                  "left_elbow_pitch_joint": 0.020618527810794485,
+                  "left_wrist_yaw_joint": 0.031003399671273545,
+                  "left_wrist_roll_joint": 0.003784495339127088
+                },
+                "peak_absolute_head_rad": [
+                  0.0025280735665039206,
+                  0.40019130462104124,
+                  0.0006380581785870948
+                ]
+              },
+              "time_s": 24.159999999999478,
+              "xyz_m": [
+                0.06536217399414235,
+                0.006256883388045521,
+                0.24277761304672857
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "preview",
+      "measured_ticks": 1373,
+      "simulation_s": 27.45999999999882,
+      "peak_tilt_rad": 0.002703064362833604,
+      "falls": 0,
+      "nonfoot_ticks": 0,
+      "physics_sha256": "e30ca9fc8cd66a06147ce46a782496c392f9b60fad77937c392ec823e9abb9f2",
+      "tasks_sha256": "aa70a5203e1666ee8235169240ff3eb0e94d55171318fbad579004b433178874",
+      "tasks": [
+        {
+          "prompt": "Look straight ahead and describe what you see, without moving.",
+          "status": "done",
+          "seconds": 6.68609881401062,
+          "final_stop": {
+            "confirmed": true,
+            "state": "stopped",
+            "measured_in_simulation": true,
+            "base_speed_m_s": 0.0001180963682563619,
+            "maximum_joint_speed_rad_s": 0.021419043635125118
+          },
+          "message": "Straight ahead, I see a person's legs in blue pants and dark shoes. On the dark floor in front of them are two circular markers: red on the left and blue on the right. The background is black.",
+          "steps": []
+        }
+      ]
+    }
+  ],
+  "direct_follow_then_loss_idle_and_gesture": {
+    "results": [
+      {
+        "status": "done",
+        "settled": true,
+        "measured_in_simulation": true,
+        "tracking_samples": 250,
+        "lost": false,
+        "initial_range_m": 1.0553004705167703,
+        "last_range_m": 0.7431447320453326,
+        "target_displacement_m": 1.096596211693704,
+        "standoff_m": 0.7
+      },
+      {
+        "status": "failed",
+        "settled": true,
+        "measured_in_simulation": true,
+        "tracking_samples": 21,
+        "lost": true,
+        "initial_range_m": 0.7097948635715516,
+        "last_range_m": 0.6152406014600192,
+        "target_displacement_m": 0.1658026960007627,
+        "standoff_m": 0.7,
+        "reason": "Target lost or ambiguous. Stopped tracking."
+      },
+      {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.00022218472182058613,
+        "maximum_joint_speed_rad_s": 0.02320054436507689
+      },
+      {
+        "status": "done",
+        "settled": true,
+        "measured_in_simulation": true,
+        "peak_arm_change_rad": {
+          "right_shoulder_pitch_joint": 0.9285396714199484,
+          "right_shoulder_roll_joint": 0.22320505637172963,
+          "right_shoulder_yaw_joint": 0.0012113975827496848,
+          "right_elbow_pitch_joint": 0.5625759430634943,
+          "right_wrist_yaw_joint": 0.00031617755415247906,
+          "right_wrist_roll_joint": 0.002034332240022852,
+          "left_shoulder_pitch_joint": 0.03735604870045722,
+          "left_shoulder_roll_joint": 0.0002277467737164529,
+          "left_shoulder_yaw_joint": 0.0020105010094226827,
+          "left_elbow_pitch_joint": 0.038337508193430375,
+          "left_wrist_yaw_joint": 0.0021337318745682614,
+          "left_wrist_roll_joint": 0.0013276853839565353
+        },
+        "peak_absolute_head_rad": [
+          0.004481714715718738,
+          0.0007510105827314827,
+          0.0009668877541699668
+        ]
+      },
+      {
+        "confirmed": true,
+        "state": "stopped",
+        "measured_in_simulation": true,
+        "base_speed_m_s": 0.0006514150944735801,
+        "maximum_joint_speed_rad_s": 0.05013862058539316
+      }
+    ],
+    "wall_s": 96.66013666521758,
+    "simulation_s": 96.59999999998463,
+    "retained_timings": 250,
+    "retained_physics": 250,
+    "failure": null
+  }
+}

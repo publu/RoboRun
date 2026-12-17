@@ -1,7 +1,39 @@
 # Validation — December 16, 2026
 
 This is a simulation/software milestone. No physical Gorino, live camera or microphone was used.
-The calling conversation supplied one visual tool episode; an external provider-agent round trip is untested.
+The December 16 relay tests below predate the independent app-server runs on December 17 UTC.
+
+## App-server dialogue
+
+[Measured tasks and trace hashes](validation/dialogue-20261217.json) · [Run instructions](README.md#talk-to-gorino)
+
+Six MuJoCo sessions used a signed-in Codex app server (CLI 0.178.0, account default model).
+The test driver supplied natural-language prompts. The model selected actions from head images,
+state and history. The original relay was unused. Ten tasks completed and two were deliberately
+interrupted. All twelve returned measured final Stop. No fall or non-foot floor contact was sampled.
+
+- A left wave followed by “Now the other one” moved the left and right shoulders respectively
+  by 0.98 and 0.90 rad. A new instruction combined spreading both arms (0.91 rad each) with a
+  0.30 rad nod. The arm residual checkpoint and released biped actor were unchanged.
+- A 15 cm forward request ended with 1.34 cm position error. Through the native
+  `roborun_sdk.cli body serve` startup path a separate single prompt produced a short drive
+  followed by a 0.40 rad head shake. A visual question identified the walker’s legs and the two
+  floor markers without issuing a motion command.
+- A twelve-second follow used 120 depth measurements. Estimated range changed from 1.37 m to
+  0.73 m for a requested 0.70 m. This measures the visible surface of a moving synthetic figure.
+  Only the renderer receives the trajectory. No person recognition or real sensor was tested.
+- One continuous console session transcribed a synthetic spoken WAV, waved, followed the walker,
+  interrupted following to nod and cancelled another instruction during planning before any motion.
+  A new task was observed 0.76 s after requesting replacement during follow, including polling.
+  This is one observation, not a stop latency bound. GPT decisions took several seconds each.
+- A separate 96.6 simulated second direct-controller check followed for 25 s, then removed
+  the target mid-action. The second action failed as intended with measured settling. The robot
+  stayed upright during 64 seconds of idle and then waved. Both non-recording trace buffers
+  held 250 samples. This does not establish day-long uptime or recovery after a fall.
+- The microphone and physical body were unused. Live capture, acoustic feedback, crowded scenes,
+  terrain, arbitrary gestures and physical Stop remain unqualified. The macOS renderer warned
+  of limited depth precision. An initial unrelated rover test selected Linux EGL. The macOS
+  rerun used `MUJOCO_GL=cgl`.
 
 ## Locomotion courses
 

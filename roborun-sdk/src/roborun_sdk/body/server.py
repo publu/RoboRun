@@ -732,14 +732,19 @@ def cmd_serve(a) -> int:
     body = BodyRobot(pid, base, head, jobs, robot=c.get('robot', 'robot'), simulated=simulated, close=close)
     # Opt in to a resident task planner; low-level /body/move remains available.
     vlm = dict(getattr(base, 'autonomy_config', {}) or {}, **(b.get('autonomy') or {}))
-    if vlm.get('backend', 'responses') not in ('responses', 'relay'):
-        raise SystemExit('body.autonomy.backend must be responses or relay')
+    if vlm.get('backend', 'responses') not in ('responses', 'relay', 'app-server'):
+        raise SystemExit('body.autonomy.backend must be responses, relay or app-server')
     model = vlm.get('model') or os.environ.get('ROBORUN_BODY_VLM_MODEL') or ('gpt-6.1-sol' if vlm else None)
     if model or vlm.get('backend') == 'relay':
         from .actions import AdapterActions
         from .autonomy import enable, ResponsesPlanner, InferenceRelay
         if vlm.get('backend') == 'relay':
             planner = InferenceRelay()
+        elif vlm.get('backend') == 'app-server':
+            factory = getattr(base, 'app_server_planner', None)
+            if not simulated or not factory:
+                raise SystemExit('app-server requires a simulator with an app-server planner')
+            planner = factory(vlm.get('model') or os.environ.get('ROBORUN_BODY_VLM_MODEL'))
         elif vlm.get('backend', 'responses') == 'responses':
             from openai import OpenAI
             client_options = {'base_url': vlm['base_url']} if vlm.get('base_url') else {}
@@ -747,7 +752,7 @@ def cmd_serve(a) -> int:
                 client_options['api_key'] = Path(vlm['key_file']).expanduser().read_text().strip()
             planner = ResponsesPlanner(OpenAI(max_retries=0, **client_options), model)
         else:
-            raise SystemExit('body.autonomy.backend must be responses or relay')
+            raise SystemExit('body.autonomy.backend must be responses, relay or app-server')
         controller = getattr(base, 'autonomy_controller', None) or AdapterActions(base, head, profiles.load(pid))
         enable(body, controller, planner, seconds=vlm.get('seconds', 600),
                max_calls=vlm.get('max_calls', 60))

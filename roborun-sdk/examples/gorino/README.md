@@ -5,6 +5,54 @@ Both tracks now run on the actual M3.2 model in **free-base MuJoCo dynamics**: g
 This extends Pablo's `mimicverse-m3` integration ([PR #3](https://github.com/publu/RoboRun/pull/3)).
 See [validation, including failed experiments](VALIDATION.md).
 
+## Talk to Gorino
+
+Start one M3.2 MuJoCo body and leave it running between prompts. This path uses the
+[signed-in Codex app server](https://developers.openai.com/codex/app-server/) over stdio.
+It needs a working `codex` command with image input and structured output. Voice also needs
+audio input. The app-server path does not require a separate Responses API key. From
+`roborun-sdk/` with the example assets, dependencies and residual arm checkpoint installed, run
+
+```sh
+PYTHONPATH=src:examples .venv-gorino/bin/python -m gorino.talk \
+  --assets gorino-data/assets --checkpoint gorino-data/arm-diffusion.pt \
+  --pedestrian --preview --speak
+```
+
+Type a prompt in the terminal, or press **M** in the preview to record four seconds.
+The left view follows the robot and the right view shows its head camera. **Space** in the
+preview or **stop** in the terminal interrupts locally without waiting for inference.
+**Esc** or **/quit** closes the simulator. Terminal commands **/mic** and **/audio FILE.wav**
+work without the preview. Optional spoken replies use local `say` or `espeak`. Use
+`--mic-seconds` to change the capture window (maximum 20). Recording a new command first
+stops current motion. Speech transcription has network latency. Use the local stop control
+for immediate interruption.
+
+Try “Give me a left-handed wave”, “Now the other one”, “Spread your arms and nod” or
+“Follow the person for twelve seconds and stop about seventy centimeters back”.
+The console waits for a measured stop before replacing a running task. The simulator also
+serves `Robot.run()` on loopback port 8120. Concurrent API tasks still return busy.
+For API-only use run `python -m gorino.api --planner app-server` with the same assets
+and checkpoint, or set `body.autonomy.backend` to `app-server` with the simulated
+`GorinoBody` adapter and optionally enable its `pedestrian` option. Omit `vlm_model` to
+use the signed-in default or select a supported model. The physical adapter does not opt in.
+
+The planner receives the protected head image, robot state, prompt, up to eight recent action
+receipts and the previous three tasks' prompts and action choices. This assumes one operator
+per running service. Selected audio is sent to the model for transcription. Each decision
+uses an ephemeral thread. RoboRun validates the returned action and owns all movement.
+The process stays available between tasks. The task limit remains 600 seconds and the longest
+follow action is 540 seconds. Following uses 10 Hz depth tracking of a single isolated upright
+shape on clear ground. The optional walker is a non-colliding visual fixture. This is not
+identity tracking, obstacle avoidance or a physical robot deployment. No target, an abrupt
+jump or ambiguous geometry ends tracking. The robot does not autonomously reacquire a person.
+
+Without `--out`, the resident simulator retains five seconds of physics and timing history.
+With `--out NEW_DIRECTORY` it saves the last ten simulated minutes of physics, timing and video
+on clean shutdown. HTTP event history is capped at 2,000 entries, task memory at 50.
+Recorded prompts and video may contain private data. See [measured results](VALIDATION.md#app-server-dialogue).
+
+
 ## MuJoCo locomotion courses
 
 From `roborun-sdk/` after asset setup, run the policy directly without an inference service.
@@ -89,8 +137,7 @@ The default backend calls Responses automatically inside the runtime. An explici
 or native `body.autonomy.backend: relay` instead connects an existing VLM over local inference
 requests: read `GET /v1/autonomy/inference`, then POST one `{name, arguments}` response to
 `/v1/autonomy/inference/{request_id}`. This is model transport, not a scripted planner or fallback.
-The calling conversation exercised actual vision decisions through this transport. Separate provider
-account access remains untested; no hosted API key is bundled or silently reused.
+The calling conversation exercised actual vision decisions through this transport. The independent app-server path was subsequently tested. A direct Responses account remains unverified.
 
 The API records physics, deadlines, HTTP events, task results and a video in the selected run directory.
 The defaults bound each task to 600 seconds / 60 VLM turns, each walking command to two seconds,
@@ -100,11 +147,11 @@ mean the VLM can perform capabilities absent from the action interface.
 
 | Track | Working simulation path | Current boundary |
 | --- | --- | --- |
-| Conversational autonomy | Egocentric RGB-D → image-selected ground target → walking/gesture tools → measured Stop; this conversation completed an adaptive blue/red target episode | Hosted provider and microphone round trip have not been run; the separate benchmark uses a fixed sequence |
+| Conversational autonomy | Egocentric RGB-D → image-selected ground target → walking/gesture tools → measured Stop; this conversation completed an adaptive blue/red target episode | Independent app-server tasks verified in MuJoCo. Direct Responses and live microphone untested |
 | Diffusion control | Trained 12-arm-axis, proprioception/reference-conditioned residual DDPM; four-step DDIM sampling at 50 Hz; named joint checkpoint validation and goal/rate projection | Walking remains the released 78×23 actor; this is a hybrid controller, not diffusion-only locomotion |
 | Human mimicry | Causal pose producer → head/wrist/body references → diffusion arms + constrained inverse dynamics at 50 Hz | Paced 5 Hz video tested; live hardware capture, fingers and arbitrary foot-placement imitation remain unqualified |
 | Foot placement | Contact QP with friction/CoP/torque bounds; measured unload, 25 mm lift, 40 mm step and landing guards | Four slow alternating steps tested separately from human tracking; no recovery controller yet |
-| Speech | Bounded recorded-file or explicitly selected microphone input → transcription → the same task tools; optional local spoken reply | Adapter implemented; no live audio/provider acceptance in this session |
+| Speech | Bounded recorded-file or explicitly selected microphone input → transcription → the same task tools; optional local spoken reply | Synthetic WAV verified through app-server transcription and robot motion. Live microphone untested |
 
 The measured video demo ran 12.82 simulated seconds, with no falls or non-foot contacts, maximum foot
 drift **0.512 mm** and hip-height RMSE **9.63 mm**. This is one 5 Hz test video, replayed at 50 Hz;

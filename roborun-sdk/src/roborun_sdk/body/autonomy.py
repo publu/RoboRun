@@ -6,6 +6,7 @@ returns one bounded tool call; it never owns motors or bypasses the task's Stop.
 from __future__ import annotations
 
 import base64
+from collections import deque
 import json
 import math
 import threading
@@ -126,7 +127,7 @@ class Autonomy:
         self.body, self.controller, self.planner = body, controller, planner
         self.seconds, self.max_calls = seconds, max_calls
         self.api = None
-        if not hasattr(body, 'http_events'): body.http_events = []
+        if not hasattr(body, 'http_events'): body.http_events = deque(maxlen=2000)
         controller.http_events = body.http_events
 
     def start(self, prompt):
@@ -141,6 +142,10 @@ class Autonomy:
                        created_at=time.time(), moves=0, message='Observing before planning', autonomous=True,
                        planner=self.planner.name, history=[])
             stop = threading.Event()
+            if getattr(self.planner, 'conversational', False):
+                rec['_recent'] = [dict(prompt=r['prompt'], status=r['status'],
+                                       actions=[h['action'] for h in r['history'][-3:]])
+                                  for r in list(self.body.moves.values())[-3:] if r.get('autonomous')]
             self.body.current = rec, stop
             self.body.moves[rec['id']] = rec
             while len(self.body.moves) > 50:
@@ -150,7 +155,10 @@ class Autonomy:
 
     def _call(self, rec, method, path, body=None):
         from ..client import Robot
-        robot = Robot(self.api, timeout=15)
+        timeout = 15
+        if body and body.get('name') == 'follow':
+            timeout += min(540, max(0, body['arguments'].get('duration_s', 0)))
+        robot = Robot(self.api, timeout=timeout)
         with robot._open(method, path, body, headers={'X-Roborun-Task': rec['id']}) as response:
             return json.loads(response.read())
 
@@ -167,6 +175,7 @@ class Autonomy:
                     raise RuntimeError('The body cannot maintain its support')
                 rec.update(stage='planning', message='VLM is reading the current observation')
                 decision = self.planner.next(dict(task_id=rec['id'], prompt=rec['prompt'], observation=observation,
+                                                  recent=rec.get('_recent', []),
                                                   history=rec['history'], tools=self.controller.tools + [OBSERVE, FINISH],
                                                   remaining_s=deadline-time.monotonic(), turns_remaining=self.max_calls-turn),
                                              stop, deadline)
@@ -195,7 +204,7 @@ class Autonomy:
                 rec['history'].append(dict(observation_id=observation.get('observation_id'), action=decision, result=result))
                 rec['moves'] += 1
                 if result.get('status') in ('failed', 'stopped'):
-                    raise RuntimeError('Body action ended ' + result['status'])
+                    raise RuntimeError(result.get('reason') or 'Body action ended ' + result['status'])
             else:
                 raise TimeoutError('Task action limit reached')
             if stop.is_set():

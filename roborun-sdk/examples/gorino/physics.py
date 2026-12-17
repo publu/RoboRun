@@ -232,6 +232,9 @@ class PhysicsRobot:
         if view == 'scene':
             camera.lookat[:] = [.2, 0, .05]
             camera.distance, camera.azimuth, camera.elevation = 1.2, 140, -45
+        elif view == 'lane':
+            camera.lookat[:] = [1., 0, .8]
+            camera.distance, camera.azimuth, camera.elevation = 3., 108, -14
         elif view == 'ego':
             camera = 'ego'
         options = mujoco.MjvOption()
@@ -244,6 +247,8 @@ class PhysicsRobot:
             self._renderers[key] = renderer
         renderer = self._renderers[key]
         renderer.update_scene(self.data, camera=camera, scene_option=options)
+        if getattr(self, 'visual_fixture', None):
+            self.visual_fixture(renderer.scene, self.data.time)
         return renderer.render().copy()
 
     def close(self):

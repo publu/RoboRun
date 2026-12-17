@@ -1,4 +1,5 @@
 """Resident Gorino policy owner. Physics keeps running during HTTP and VLM waits."""
+from collections import deque
 import io
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from PIL import Image
 from roborun_sdk.body import BaseAdapter, HeadAdapter
 from roborun_sdk.body.autonomy import function
 from .locomotion import Drive, STOP_TICKS, measured_state, pose, settled, wrap
+from .follow import Tracking, target_xy
 from .motion import MotionController
 from .physics import PhysicsRobot
 from .timing import wait_until
@@ -30,23 +32,34 @@ class Runtime:
                       dict(pitch_rad=number(-.52, .52), yaw_rad=number(-.52, .52), roll_rad=number(-.27, .31))),
              function('navigate_pixel', 'Approach visible ground chosen in the current head RGB-D image. Re-observe if incomplete.',
                       dict(x=number(0, 1), y=number(0, 1), observation_id=dict(type='integer'), duration_s=number(.02, 4))),
+             function('follow', 'Follow a single visible person in an otherwise clear scene. Use 540 seconds for an open-ended request. Stops on loss. Distances in meters.',
+                      dict(standoff_m=number(.55, 1.25), duration_s=number(.5, 540), observation_id=dict(type='integer'))),
+             function('express', 'Compose one upper-body gesture and return to rest. Per arm, forward raises in front, outward spreads sideways, bend flexes elbow. Use radians, zero for unused axes. Head nod and shake angles are oscillation amplitudes.',
+                      dict(left_forward=number(0, 1.15), left_outward=number(0, 1.15), left_bend=number(0, .9),
+                           right_forward=number(0, 1.15), right_outward=number(0, 1.15), right_bend=number(0, .9),
+                           nod=number(0, .30), shake=number(0, .40), duration_s=number(3, 6))),
              function('gesture', 'Execute the configured arm-policy wave, then settle.',
                       dict(side=dict(type='string', enum=['left', 'right']), duration_s=number(2, 6)))]
 
-    def __init__(self, assets, checkpoint=None, *, record=False, seed=0, max_observation_age_s=60):
+    def __init__(self, assets, checkpoint=None, *, record=False, seed=0, max_observation_age_s=60, visual_fixture=None):
         if not np.isfinite(max_observation_age_s) or not 0 < max_observation_age_s <= 60:
             raise ValueError('Observation age limit must be in (0,60] seconds')
         self.max_observation_age_s = max_observation_age_s
         self.assets, self.checkpoint, self.seed = assets, checkpoint, seed
         self.record = record
+        self.preview = False
+        self.preview_frame = None
+        self.visual_fixture = visual_fixture
         self.requests = queue.Queue()
         self.shutdown = threading.Event()
         self.brake = threading.Event()
         self.ready = threading.Event()
         self.failure = None
         self.snapshot = {}
-        self.frames, self.timings = [], []
-        self.task_records = []
+        # Fixed retention for a continuously running service. Trace mode keeps the last ten minutes.
+        self.trace_ticks = 30000 if record else 250
+        self.frames, self.timings = deque(maxlen=3000), deque(maxlen=self.trace_ticks)
+        self.task_records = deque(maxlen=50)
         self.thread = threading.Thread(target=self._run, name='gorino-policy-owner', daemon=True)
         self.thread.start()
         if not self.ready.wait(30) or self.failure:
@@ -59,9 +72,10 @@ class Runtime:
         job = dict(name=name, arguments=arguments or {}, cancelled=cancelled, done=threading.Event())
         if name == 'halt': self.brake.set()
         self.requests.put(job)
-        if not job['done'].wait(15):
+        timeout = arguments['duration_s'] + 15 if name == 'follow' else 15
+        if not job['done'].wait(timeout):
             self.brake.set()
-            raise TimeoutError('Policy owner did not answer within 15 seconds')
+            raise TimeoutError('Policy owner did not answer within its action timeout')
         if 'error' in job: raise job['error']
         return job['result']
 
@@ -111,12 +125,15 @@ class Runtime:
         rotation = self.physics.data.xmat[self.physics.root].reshape(3, 3)
         return np.arctan2(rotation[1, 0], rotation[0, 0])
 
-    def _target(self, args):
+    def _check_observation(self, args):
         if (args['observation_id'] != self.observation_id or self.observed_revision != self.motion_revision
                 or time.monotonic() - self.observed_at > self.max_observation_age_s
                 or np.linalg.norm(self.physics.data.qpos[:2] - self.observed_pose) > .03
                 or abs(wrap(self._heading()-self.observed_heading)) > .1):
             raise ValueError('Observation expired or is stale after motion: inspect a fresh image')
+
+    def _target(self, args):
+        self._check_observation(args)
         height, width = self.depth.shape
         u, v = round(args['x']*(width-1)), round(args['y']*(height-1))
         focal = height / (2*np.tan(np.deg2rad(80)/2))
@@ -133,6 +150,8 @@ class Runtime:
             import torch
             torch.set_num_threads(2)
             self.physics = PhysicsRobot(self.assets, scene=True, head=True)
+            self.physics.history = deque(maxlen=self.trace_ticks)
+            self.physics.visual_fixture = self.visual_fixture
             self.controller = MotionController(self.physics, self.checkpoint, seed=self.seed)
             self.observation_id, self.motion_revision, self.observed_revision = 0, 0, -1
             self._image()  # Warm renderer and calibrated depth before claiming ready.
@@ -165,14 +184,22 @@ class Runtime:
                             raise RuntimeError('The action task has ended')
                         if active: raise RuntimeError('A policy action is already running')
                         job.update(start_tick=tick, stopping=False, cancelled_by_stop=False)
+                        if name == 'follow':
+                            self._check_observation(args)
+                            if target_xy(self.depth, self.camera_position, self.camera_rotation) is None:
+                                raise ValueError('No single upright target in that view')
+                            job['tracker'] = Tracking(args['standoff_m'])
                         if name == 'navigate_pixel': job['target'] = self._target(args)
                         if name == 'look_direction': self.physics.set_head([args[k] for k in ('pitch_rad','yaw_rad','roll_rad')])
                         if name == 'drive':
                             job['drive'] = Drive(pose(self.physics), [args['forward_m_s'], args['lateral_m_s'], args['yaw_rad_s']])
-                        if name in ('drive', 'navigate_pixel'):
+                        if name in ('drive', 'navigate_pixel', 'follow'):
                             walking = True
-                        elif name == 'gesture':
+                        elif name in ('gesture', 'express'):
                             walking = False
+                            job['arm_start'] = self.physics.data.qpos[self.physics.qa][self.controller.indices].copy()
+                            job['arm_excursion'] = np.zeros(12)
+                            job['head_excursion'] = np.zeros(3)
                         quiet_ticks = 0
                         self.motion_revision += 1
                         active = job
@@ -187,8 +214,21 @@ class Runtime:
                         active['stopping'] = True; active['cancelled_by_stop'] = True
                     duration = args.get('duration_s', .8)
                     if elapsed + 1e-9 >= duration: active['stopping'] = True
+                    if name == 'express' and active['stopping'] and not active['cancelled_by_stop']:
+                        self.physics.set_head([0, 0, 0])
                     if not active['stopping']:
                         if name == 'drive': command = active['drive'].command(pose(self.physics), elapsed)
+                        if name == 'follow':
+                            tracker = active['tracker']
+                            if (tick-active['start_tick']) % 5 == 0:
+                                r = self.physics
+                                depth = r.render(width=320, height=240, view='ego', depth=True)
+                                cam = r.model.camera('ego').id
+                                target = target_xy(depth, r.data.cam_xpos[cam], r.data.cam_xmat[cam].reshape(3,3))
+                                tracker.update(target, pose(r))
+                            command = tracker.command
+                            if tracker.lost:
+                                active['stopping'] = True
                         if name == 'navigate_pixel':
                             delta = active['target']-self.physics.data.qpos[:2]
                             distance = np.linalg.norm(delta)
@@ -197,6 +237,18 @@ class Runtime:
                                 angle = np.arctan2(delta[1],delta[0])-self._heading()
                                 angle = np.arctan2(np.sin(angle),np.cos(angle))
                                 command[:] = [min(.08,.5*distance)*max(0.,np.cos(angle)),0,np.clip(angle,-.3,.3)]
+                        if name == 'express':
+                            phase = np.pi*elapsed/duration
+                            envelope = np.sin(phase)**2
+                            self.physics.set_head([args['nod']*np.sin(4*phase), args['shake']*np.sin(4*phase), 0])
+                            for i, axis in enumerate(self.controller.indices):
+                                joint = self.physics.names[axis]
+                                side, _, axis_name = joint.partition('_')
+                                direction = 1 if side == 'right' else -1
+                                key = {'shoulder_pitch_joint':'forward', 'shoulder_roll_joint':'outward',
+                                       'elbow_pitch_joint':'bend'}.get(axis_name)
+                                if key:
+                                    goal[i] += direction*args[side+'_'+key]*envelope
                         if name == 'gesture':
                             side, sign = args['side'], 1 if args['side']=='left' else -1
                             envelope = np.sin(np.pi*min(elapsed/duration,1))**2
@@ -209,18 +261,37 @@ class Runtime:
                 else:
                     state = self.controller.step(command, goal)
                 state = measured_state(self.physics, state)
+                if active and 'arm_start' in active:
+                    delta = np.array(state['q_rad'])[self.controller.indices] - active['arm_start']
+                    active['arm_excursion'] = np.maximum(active['arm_excursion'], np.abs(delta))
+                    active['head_excursion'] = np.maximum(active['head_excursion'], np.abs(state['head_q_rad']))
+                if active and 'tracker' in active:
+                    state['follow'] = active['tracker'].report()
                 self.snapshot = state
                 if state['fallen'] or not state['finite'] or state['nonfoot_contacts']:
                     raise RuntimeError('Gorino policy lost measured support')
+                if self.preview and tick % 5 == 2:
+                    r = self.physics
+                    self.preview_frame = np.concatenate([r.render(width=480, height=360, view=view)
+                                                         for view in ('follow', 'ego')], axis=1)
                 if self.record and tick%10 == 0:
                     image = io.BytesIO()
-                    Image.fromarray(self.physics.render(view='scene')).save(image, format='JPEG', quality=85)
+                    Image.fromarray(self.physics.render(view='lane' if self.visual_fixture else 'scene')).save(image, format='JPEG', quality=85)
                     self.frames.append(image.getvalue())
                 quiet_ticks = quiet_ticks + 1 if settled(state) and (not active or active['stopping']) else 0
                 stopped = quiet_ticks >= STOP_TICKS
                 if active and active['stopping'] and (stopped or elapsed > duration + 3):
                     result = dict(status='stopped' if active['cancelled_by_stop'] else 'done',
                                   state=state, settled=stopped, measured_in_simulation=True)
+                    if 'arm_start' in active:
+                        result['peak_arm_change_rad'] = {
+                            self.physics.names[j]: float(active['arm_excursion'][i])
+                            for i, j in enumerate(self.controller.indices)}
+                        result['peak_absolute_head_rad'] = active['head_excursion'].tolist()
+                    if 'tracker' in active:
+                        result.update(active['tracker'].report())
+                        if result['lost'] and not active['cancelled_by_stop']:
+                            result.update(status='failed', reason='Target lost or ambiguous. Stopped tracking.')
                     if 'target' in active:
                         result['distance_to_target_m'] = float(np.linalg.norm(active['target']-self.physics.data.qpos[:2]))
                         if result['status'] != 'stopped':
@@ -250,6 +321,9 @@ class Runtime:
                 job['error'] = RuntimeError(self.failure or 'Gorino controller closed')
                 job['done'].set()
             if hasattr(self, 'physics'):
+                if active and not active['done'].is_set():
+                    active['error'] = RuntimeError('Gorino controller closed')
+                    active['done'].set()
                 self.physics.data.ctrl[:] = 0
                 self.physics.close()
 
@@ -264,7 +338,7 @@ class Runtime:
         (out/'physics.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in self.physics.history))
         (out/'timing.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in self.timings))
         (out/'http.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in getattr(self,'http_events',[])))
-        (out/'tasks.json').write_text(json.dumps(dict(tasks=self.task_records),indent=2))
+        (out/'tasks.json').write_text(json.dumps(dict(tasks=list(self.task_records)),indent=2))
         if self.frames:
             encoder = subprocess.Popen(['ffmpeg','-hide_banner','-loglevel','error','-f','image2pipe','-framerate','5',
                                         '-vcodec','mjpeg','-i','-','-pix_fmt','yuv420p','-movflags','+faststart',
@@ -301,13 +375,17 @@ class GorinoBody:
     """The same runtime loaded by `roborun up --body ...:GorinoBody`."""
     profile = 'gorino_m32'
 
-    def __init__(self, profile, assets, checkpoint=None, vlm_model='gpt-6.1-sol', vlm_base_url=None, vlm_key_file=None,
-                 record_dir=None):
+    def __init__(self, profile, assets, checkpoint=None, vlm_model=None, vlm_base_url=None, vlm_key_file=None,
+                 record_dir=None, pedestrian=False):
+        from .app_server import AppServerPlanner
+        from .pedestrian import pedestrian as walker
         self.record_dir = Path(record_dir) if record_dir else None
         if self.record_dir: self.record_dir.mkdir(parents=True,exist_ok=False)
-        self.runtime = Runtime(assets, checkpoint, record=bool(record_dir))
+        self.runtime = Runtime(assets, checkpoint, record=bool(record_dir),
+                               visual_fixture=walker if pedestrian else None)
         self.base, self.head = self.runtime.base, self.runtime.head
         self.base.autonomy_controller = self.runtime
+        self.base.app_server_planner = AppServerPlanner
         self.base.autonomy_config = dict(model=vlm_model)
         if vlm_base_url: self.base.autonomy_config['base_url'] = vlm_base_url
         if vlm_key_file: self.base.autonomy_config['key_file'] = vlm_key_file
