@@ -1,0 +1,92 @@
+[
+  {
+    "seed": 0,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.11215276939947406,
+    "diffusion_ticks": 1000,
+    "projected_channels": 8584
+  },
+  {
+    "seed": 1,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.19344746792719164,
+    "diffusion_ticks": 1000,
+    "projected_channels": 8777
+  },
+  {
+    "seed": 2,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.21508295135927785,
+    "diffusion_ticks": 1000,
+    "projected_channels": 8891
+  },
+  {
+    "seed": 3,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.0696352259383483,
+    "diffusion_ticks": 1000,
+    "projected_channels": 9098
+  },
+  {
+    "seed": 4,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.06890952573687505,
+    "diffusion_ticks": 1000,
+    "projected_channels": 8380
+  },
+  {
+    "seed": 5,
+    "seconds": 2.739999999999964,
+    "fallen": false,
+    "nonfoot_contacts": true,
+    "max_tilt_rad": 0.6337036087364107,
+    "diffusion_ticks": 137,
+    "projected_channels": 1243
+  },
+  {
+    "seed": 6,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.14924936663366917,
+    "diffusion_ticks": 1000,
+    "projected_channels": 8501
+  },
+  {
+    "seed": 7,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.11949597856294013,
+    "diffusion_ticks": 1000,
+    "projected_channels": 8875
+  },
+  {
+    "seed": 8,
+    "seconds": 3.0399999999999574,
+    "fallen": true,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.9183358582697713,
+    "diffusion_ticks": 152,
+    "projected_channels": 1387
+  },
+  {
+    "seed": 9,
+    "seconds": 20.000000000000306,
+    "fallen": false,
+    "nonfoot_contacts": false,
+    "max_tilt_rad": 0.15848185843191612,
+    "diffusion_ticks": 1000,
+    "projected_channels": 8597
+  }
+]

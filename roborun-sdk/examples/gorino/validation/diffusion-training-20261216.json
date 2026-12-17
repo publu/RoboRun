@@ -1,0 +1,7 @@
+{
+  "training_frames": 19850,
+  "validation_frames": 5161,
+  "optimizer_steps": 4000,
+  "held_out_target_rmse_rad": 0.018141550244063075,
+  "meaning": "Held-out action prediction; closed-loop stability must be evaluated separately"
+}

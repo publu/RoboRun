@@ -113,12 +113,17 @@ class BodyRobot:
 
     def describe(self):
         p = self.profile
-        return dict(profile=self.profile_id, label=p['label'], maker=p['maker'], description=p['description'], robot=p['robot'],
+        description = dict(profile=self.profile_id, label=p['label'], maker=p['maker'], description=p['description'], robot=p['robot'],
                     own=not profiles.is_packaged(self.profile_id),          # your own profile (<ROBORUN_HOME>/bodies), not a packaged one
                     camera={k: v for k, v in p['camera'].items() if k != 'note'}, simulated=bool(self.simulated),
                     move=dict(durations_s=[2, 3, 4, 6, 8]),
                     arms_offered=[],                     # the arms this local API drives: none yet (the page shows arm controls for these)
                     model='/v1/body/model')
+        if getattr(self, 'autonomy', None):
+            description['autonomy'] = dict(enabled=True, planner=self.autonomy.planner.name,
+                                           tools=self.autonomy.controller.tools,
+                                           observation='/v1/body/observation', task='/v1/tasks')
+        return description
 
     def model(self):
         """The 3-D display model of this body (GET /v1/body/model), with the simulated room when this is a simulation."""
@@ -135,12 +140,13 @@ class BodyRobot:
     # ------------------------------------------------------------------------------------------------ moving
     def move(self, prompt, duration_s=4):
         """Starts a move in the background. (202, record) or (code, error)."""
-        if self.jobs is None:
-            return 503, dict(error=dict(code='no_motion_service', message='This robot has no motion service key'))
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
             return 400, dict(error=dict(code='invalid', message='prompt: what the robot should do, up to 4000 characters'))
         if duration_s not in (2, 3, 4, 6, 8):
             return 400, dict(error=dict(code='invalid', message='duration_s: 2, 3, 4, 6 or 8'))
+        local = getattr(self.base, 'supports_prompt', lambda prompt: False)(prompt)
+        if self.jobs is None and not local:
+            return 503, dict(error=dict(code='no_motion_service', message='This prompt needs a motion service key'))
         with self.lock:
             if self.current is not None:
                 return 409, dict(error=dict(code='busy', message='A task is running: wait for it, or Stop it'))
@@ -156,15 +162,21 @@ class BodyRobot:
 
     def _run(self, rec, stop):
         try:
+            if stop.is_set():
+                raise BodyJobError('stopped', 'Stopped')
             act = getattr(self.base, 'prompt_action', None)       # a body's own actions for some prompts (postures): run locally
             if act is not None:
                 rec['stage'] = 'moving'
                 did = act(rec['prompt'], stop)
+                if stop.is_set():
+                    raise BodyJobError('stopped', 'Stopped')
                 if did is not None:
                     rec.update(summary=did, outcome=dict(status='done', did=did, remaining=[], missed=[]), status='done',
                                stage='done', local=True)
                     return
                 rec['stage'] = 'capturing'
+            if self.jobs is None:
+                raise BodyJobError('no_motion_service', 'This prompt needs a motion service key')
             frame = self.head.frame()
             if stop.is_set():
                 raise BodyJobError('stopped', 'Stopped')
@@ -284,7 +296,7 @@ class BodyRobot:
         return out
 
     def stop_status(self):
-        """(status, body): is the body at rest? stopped (confirmed), stopping (a move still ends), running, or moving."""
+        """(status, body): stopped (confirmed), stopping/running, or unknown (only estimated feedback)."""
         cur = self.current
         try:
             st = self.base.state()
@@ -301,13 +313,20 @@ class BodyRobot:
             state, message = 'running', 'A move is running'
         elif moving:
             state, message = 'stopping', 'The base is braking'
+        elif st.get('estimated'):
+            state, message = 'unknown', 'Stop sent; measured feedback is unavailable'
         else:
             state, message = 'stopped', 'The body is at rest'
         return 200, dict(state=state, confirmed=state == 'stopped', task=task, base_speed_m_s=round(speed, 3),
                          base_turn_rad_s=round(turn, 3), message=message)
 
     def close(self):
+        self._closing = True
         self.stop('shutdown')
+        if getattr(self, 'autonomy', None):
+            deadline = time.monotonic() + 3
+            while self.current is not None and time.monotonic() < deadline:
+                time.sleep(.01)
         if self._close:
             self._close()
 
@@ -393,6 +412,9 @@ def handler(robot):
 
         def _send(self, code, body=None, data=None, ctype='application/json'):
             data = data if data is not None else json.dumps(body).encode()
+            if hasattr(robot, 'http_events'):
+                robot.http_events.append(dict(method=self.command, path=self.path.partition('?')[0], status=code,
+                                              wall_time_s=time.monotonic()))
             self.send_response(code)
             self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
@@ -436,6 +458,11 @@ def handler(robot):
             if not self._allowed(): return
             path, _, query = self.path.partition('?')
             try:
+                autonomy = getattr(robot, 'autonomy', None)
+                if autonomy and path == '/v1/body/observation':
+                    return self._send(200, autonomy.observe())
+                if autonomy and path == '/v1/autonomy/inference' and hasattr(autonomy.planner, 'read'):
+                    return self._send(200, dict(pending=autonomy.planner.read()))
                 if path == '/v1/health':
                     return self._send(200, dict(ok=True, profile=robot.profile_id, simulated=bool(robot.simulated), version=API_VERSION))
                 if path in ('/v1/stop/status', '/api/stop/status'):
@@ -485,6 +512,28 @@ def handler(robot):
                 if m:
                     rec = robot.moves.get(m.group(1))
                     return self._send(200, robot._public(rec)) if rec else self._err(404, 'not_found', 'no such task')
+                m = re.fullmatch(r'/v1/tasks/(mv-[0-9a-f]{12})/live', path)
+                if m:
+                    rec = robot.moves.get(m[1])
+                    if not rec: return self._err(404, 'not_found', 'no such task')
+                    if hasattr(robot, 'http_events'):
+                        robot.http_events.append(dict(method=self.command,path=path,status=200,wall_time_s=time.monotonic()))
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.send_header('Connection', 'close'); self.end_headers()
+                    self.close_connection = True
+                    previous, sent = None, 0
+                    try:
+                        while True:
+                            payload = json.dumps(robot._public(rec))
+                            if payload != previous or time.monotonic()-sent > 5:
+                                self.wfile.write(('data: '+payload+'\n\n').encode()); self.wfile.flush()
+                                previous, sent = payload, time.monotonic()
+                            if rec['status'] in ('done', 'failed', 'stopped'): return
+                            time.sleep(.05)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
             except Exception as exc:
                 return self._err(503, 'robot_error', str(exc)[:300])
             self._err(404, 'not_found', f'no such route: GET {path}; see /v1/docs')
@@ -511,6 +560,29 @@ def handler(robot):
                 return self._send(200 if out['stopped'] else 503, out)
             body = self._json_body()
             if body is None: return
+            autonomy = getattr(robot, 'autonomy', None)
+            if autonomy and path == '/v1/body/action':
+                if set(body) != {'name', 'arguments'} or not isinstance(body['arguments'], dict):
+                    return self._err(400, 'invalid', 'Expected name and arguments')
+                return self._sendj(*autonomy.action(body['name'], body['arguments'], self.headers.get('X-Roborun-Task')))
+            if autonomy and path == '/v1/tasks':
+                if set(body) - {'prompt', 'mode'} or body.get('mode', 'run') != 'run':
+                    return self._err(400, 'invalid', 'Autonomous body tasks take prompt and mode=run')
+                return self._sendj(*autonomy.start(body.get('prompt')))
+            m = re.fullmatch(r'/v1/autonomy/inference/([a-f0-9]{32})', path)
+            if autonomy and m and hasattr(autonomy.planner, 'respond'):
+                try:
+                    autonomy.planner.respond(m[1], body)
+                    return self._send(200, dict(accepted=True))
+                except ValueError as error:
+                    return self._err(409, 'stale_inference', str(error))
+            m = re.fullmatch(r'/v1/tasks/(mv-[a-f0-9]{12})/stop', path)
+            if autonomy and m:
+                rec = robot.moves.get(m[1])
+                if not rec: return self._err(404, 'not_found', 'no such task')
+                if robot.current and robot.current[0] is rec:
+                    robot.stop()
+                return self._send(200, robot._public(rec))
             if path in ('/v1/tasks', '/v1/body/move'):             # one way to start a task, on an arm robot and on a humanoid
                 if path == '/v1/tasks' and body.get('mode', 'run') != 'run':
                     return self._err(400, 'invalid', 'mode: a humanoid runs its moves ("run"); there is no preview')
@@ -563,7 +635,23 @@ def openapi():
                                               'requestBody': {'required': True, 'content': {'application/json': {'schema': move}}},
                                               'responses': {'202': {'description': 'started', **record}, '409': dict(error, description='a move is running'),
                                                             'default': error}}},
-                      '/body/moves/{id}': {'get': op('One move', **record)}, '/tasks': {'get': op('The moves, newest first')},
+                      '/body/moves/{id}': {'get': op('One move', **record)},
+                      '/tasks': {'get': op('Tasks, newest first'), 'post': {
+                          'summary': 'Start an autonomous task when the resident VLM is enabled; otherwise start one body move',
+                          'requestBody': {'required': True, 'content': {'application/json': {'schema': {
+                              'type':'object','required':['prompt'],'properties':{'prompt':{'type':'string'},
+                              'mode':{'type':'string','enum':['run']}}}}}},
+                          'responses': {'202':{'description':'started',**record},'default':error}}},
+                      '/tasks/{id}': {'get': op('Task state, action history and checked final Stop', **record)},
+                      '/tasks/{id}/live': {'get': op('Task updates as text/event-stream')},
+                      '/tasks/{id}/stop': {'post': op('Stop one autonomous task')},
+                      '/body/observation': {'get': op('Resident VLM observation: face-protected JPEG, observation ID and state')},
+                      '/body/action': {'post': {'summary':'Bounded policy action owned by the current autonomous task',
+                          'parameters':[{'in':'header','name':'X-Roborun-Task','required':True,'schema':{'type':'string'}}],
+                          'requestBody':{'required':True,'content':{'application/json':{'schema':{
+                              'type':'object','required':['name','arguments'],'properties':{
+                                  'name':{'type':'string'},'arguments':{'type':'object'}}}}}},
+                          'responses':{'200':{'description':'action feedback'},'default':error}}},
                       '/stop': {'post': op('Stop now, at any stage. Never refused', content={'application/json': {'schema': STOP_SCHEMA}})},
                       '/stop/status': {'get': op('Is the body at rest: stopped, stopping, running')},
                       '/body/state': {'get': op('Base odometry and velocity, head pitch and yaw')},
@@ -582,7 +670,10 @@ class _Server(ThreadingHTTPServer):
 def serve(robot, host='127.0.0.1', port=8120):
     if host not in ('127.0.0.1', 'localhost'):
         raise SystemExit('the local robot API listens on this computer only (127.0.0.1)')
-    return _Server((host, port), handler(robot))
+    server = _Server((host, port), handler(robot))
+    if getattr(robot, 'autonomy', None):
+        robot.autonomy.api = f'http://127.0.0.1:{server.server_address[1]}'
+    return server
 
 
 # ---------------------------------------------------------------------------------------------------- the service
@@ -604,7 +695,7 @@ def open_body(profile_id, scene=None, agent=None, adapter=None):
             raise SystemExit(f'{profile_id}: {exc}') from None
         for w in warnings:
             print(w, file=sys.stderr, flush=True)
-        return base, head, close, None
+        return base, head, close, getattr(base, 'simulated', None)
     if not agent or not agent.get('url'):
         raise SystemExit(f'{profile_id}: no robot connected (roborun up --profile {profile_id} --body my_body.py:MyBody for your own '
                          f'body class, or --body-agent http://ROBOT:PORT --body-agent-key-file FILE for a robot-side agent), and it '
@@ -634,8 +725,37 @@ def cmd_serve(a) -> int:
     except profiles.ProfileError as exc:
         raise SystemExit(str(exc)) from None
     base, head, close, simulated = open_body(pid, b.get('sim'), b.get('agent'), b.get('adapter'))
-    key = Path(c['key_file']).expanduser().read_text().strip()
-    body = BodyRobot(pid, base, head, BodyJobs(c['server'], key), robot=c.get('robot', 'robot'), simulated=simulated, close=close)
+    jobs = None
+    if c.get('key_file') and c.get('server'):
+        key = Path(c['key_file']).expanduser().read_text().strip()
+        jobs = BodyJobs(c['server'], key)
+    body = BodyRobot(pid, base, head, jobs, robot=c.get('robot', 'robot'), simulated=simulated, close=close)
+    # Opt in to a resident task planner; low-level /body/move remains available.
+    vlm = dict(getattr(base, 'autonomy_config', {}) or {}, **(b.get('autonomy') or {}))
+    if vlm.get('backend', 'responses') not in ('responses', 'relay', 'app-server'):
+        raise SystemExit('body.autonomy.backend must be responses, relay or app-server')
+    model = vlm.get('model') or os.environ.get('ROBORUN_BODY_VLM_MODEL') or ('gpt-6.1-sol' if vlm else None)
+    if model or vlm.get('backend') == 'relay':
+        from .actions import AdapterActions
+        from .autonomy import enable, ResponsesPlanner, InferenceRelay
+        if vlm.get('backend') == 'relay':
+            planner = InferenceRelay()
+        elif vlm.get('backend') == 'app-server':
+            factory = getattr(base, 'app_server_planner', None)
+            if not simulated or not factory:
+                raise SystemExit('app-server requires a simulator with an app-server planner')
+            planner = factory(vlm.get('model') or os.environ.get('ROBORUN_BODY_VLM_MODEL'))
+        elif vlm.get('backend', 'responses') == 'responses':
+            from openai import OpenAI
+            client_options = {'base_url': vlm['base_url']} if vlm.get('base_url') else {}
+            if vlm.get('key_file'):
+                client_options['api_key'] = Path(vlm['key_file']).expanduser().read_text().strip()
+            planner = ResponsesPlanner(OpenAI(max_retries=0, **client_options), model)
+        else:
+            raise SystemExit('body.autonomy.backend must be responses, relay or app-server')
+        controller = getattr(base, 'autonomy_controller', None) or AdapterActions(base, head, profiles.load(pid))
+        enable(body, controller, planner, seconds=vlm.get('seconds', 600),
+               max_calls=vlm.get('max_calls', 60))
     import urllib.parse
     port = urllib.parse.urlsplit(c.get('backend') or 'http://127.0.0.1:8120').port or 8120
     srv = serve(body, port=port)

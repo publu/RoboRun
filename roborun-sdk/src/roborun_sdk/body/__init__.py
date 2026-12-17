@@ -7,6 +7,8 @@
     jobs.py       the body-job client: frame + prompt -> signed locomotion timeline, verified
     player.py     plays a timeline on the adapters at 50 Hz, Stop at any tick
     server.py     the local robot API of a humanoid profile (127.0.0.1:8120)
+    autonomy.py   resident VLM task coordinator using the observation/action HTTP API
+    actions.py    bounded VLM actions over existing body locomotion/posture adapters
     up.py         roborun up --profile booster_k1 | galaxea_r1 | <your own>
 """
 from .adapters import BaseAdapter, HeadAdapter  # noqa: F401

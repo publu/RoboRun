@@ -1,0 +1,107 @@
+[
+  {
+    "case": "cross",
+    "start": 0.8200000000000006,
+    "end": 2.579999999999967,
+    "status": "failed",
+    "settled": true,
+    "measured_in_simulation": true,
+    "tracking_samples": 12,
+    "lost": true,
+    "initial_range_m": 1.0946360077479682,
+    "last_range_m": 1.0038621387952062,
+    "target_displacement_m": 0.06028245516747227,
+    "standoff_m": 0.7,
+    "reason": "Target lost or ambiguous. Stopped tracking.",
+    "stop": {
+      "confirmed": true,
+      "state": "stopped",
+      "measured_in_simulation": true,
+      "base_speed_m_s": 0.0007225449800742865,
+      "maximum_joint_speed_rad_s": 0.12137982909051383
+    },
+    "final_xy": [
+      0.13643559235478242,
+      0.011385693202563297
+    ],
+    "heading_rad": 0.07344551564797801
+  },
+  {
+    "case": "pair",
+    "start": 0.8000000000000006,
+    "end": 8.359999999999907,
+    "status": "done",
+    "settled": true,
+    "measured_in_simulation": true,
+    "tracking_samples": 70,
+    "lost": false,
+    "initial_range_m": 1.2256736340723324,
+    "last_range_m": 0.8468250002769192,
+    "target_displacement_m": 0.5547697222003692,
+    "standoff_m": 0.7,
+    "stop": {
+      "confirmed": true,
+      "state": "stopped",
+      "measured_in_simulation": true,
+      "base_speed_m_s": 0.00018538538508397283,
+      "maximum_joint_speed_rad_s": 0.11097892999645616
+    },
+    "final_xy": [
+      0.740806557191071,
+      -0.02887495684318105
+    ],
+    "heading_rad": -0.43191881879894206
+  },
+  {
+    "case": "swap",
+    "start": 0.8000000000000006,
+    "end": 8.37999999999991,
+    "status": "done",
+    "settled": true,
+    "measured_in_simulation": true,
+    "tracking_samples": 70,
+    "lost": false,
+    "initial_range_m": 1.0839167406395125,
+    "last_range_m": 0.8878534466261577,
+    "target_displacement_m": 0.7080661765678579,
+    "standoff_m": 0.7,
+    "stop": {
+      "confirmed": true,
+      "state": "stopped",
+      "measured_in_simulation": true,
+      "base_speed_m_s": 0.00017045133274664047,
+      "maximum_joint_speed_rad_s": 0.1085779027591114
+    },
+    "final_xy": [
+      0.7618240693055657,
+      -0.0024528931522903954
+    ],
+    "heading_rad": -0.45973816438663667
+  },
+  {
+    "case": "control",
+    "start": 0.8000000000000006,
+    "end": 8.399999999999913,
+    "status": "done",
+    "settled": true,
+    "measured_in_simulation": true,
+    "tracking_samples": 70,
+    "lost": false,
+    "initial_range_m": 1.094970437653442,
+    "last_range_m": 0.7741913031772466,
+    "target_displacement_m": 0.2977439422033649,
+    "standoff_m": 0.7,
+    "stop": {
+      "confirmed": true,
+      "state": "stopped",
+      "measured_in_simulation": true,
+      "base_speed_m_s": 0.0005118066044367324,
+      "maximum_joint_speed_rad_s": 0.14940268624134107
+    },
+    "final_xy": [
+      0.6214783511834857,
+      0.12918779164289182
+    ],
+    "heading_rad": 0.012287998952826852
+  }
+]

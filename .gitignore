@@ -23,3 +23,6 @@ htmlcov/
 token
 *.token
 .roborun/
+.venv-gorino/
+gorino-data/
+MUJOCO_LOG.TXT
