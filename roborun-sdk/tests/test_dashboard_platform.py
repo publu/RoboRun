@@ -56,7 +56,12 @@ class API:
                          None if body is None else json.dumps(body), self.headers)
             response = conn.getresponse()
             raw = response.read()
-            assert response.status == code, (path, response.status, raw[:180])
+            expected = code if isinstance(code, tuple) else (code,)
+            assert response.status in expected, (path, response.status, raw[:180])
+            if response.status == 204:
+                assert not raw
+            elif ".jpg" in path and response.status == 200:
+                assert raw
             if ".jpg" in path:
                 return response.headers, raw
             result = json.loads(raw)
@@ -409,3 +414,21 @@ for line in sys.stdin:
     first, second = api.compare()["results"]
     assert first["valid"] and second["error_code"] == "model_unavailable"
     assert not (tmp_path / "sent").exists() and len(api.peer.frames) == 1
+
+
+def test_stop_bounds_hold_without_rewriting_measured_jaws(platform):
+    world = platform.world
+    # A soft joint limit can leave a jaw just below zero after stepping.
+    with world.lock:
+        world.d.qpos[4] = -1e-23
+        before = world.d.qpos.copy()
+    assert platform("stop", {})["confirmed"]
+    assert (world.d.qpos == before).all()
+    assert world.d.ctrl[4] == world.m.jnt_range[4, 0] == 0
+    platform.configure(1)
+    proposal = platform.ask(action())
+    assert platform("agent/reject", decision(proposal))["state"] == "rejected"
+    held = world.d.ctrl.copy()
+    with pytest.raises(ValueError):
+        world.target(action(mm=999), 1)
+    assert (world.d.ctrl == held).all()

@@ -365,3 +365,203 @@ def test_recheck_tool_after_inference():
     router = de.RobotActionRouter(de.DecisionEngine(backend))
     result = router.route(batch(), robot="rover", tools=tools, goal="advance")
     assert result.abstain and result.reason == "tool_unavailable"
+
+
+@pytest.mark.parametrize(
+    "style,temp,minimum",
+    [
+        ("unknown", 1, 0.6),
+        ("ensemble", 0, 0.5),
+        ("letters", math.inf, 0.5),
+        ("compact", 1, math.nan),
+        ("words", 1, 1.01),
+    ],
+)
+def test_invalid_calibration_presets(style, temp, minimum):
+    with pytest.raises(ValueError):
+        de.CalibrationPreset(style, temp, minimum)
+
+
+def test_preset_compatibility_without_model_load(monkeypatch):
+    loader = Mock(side_effect=AssertionError("incompatible model should never load"))
+    monkeypatch.setattr(de.importlib, "import_module", loader)
+    with pytest.raises(ValueError):
+        de.ClipSinglePassBackend(preset=de.VLM_ROBOT_PRESET)
+    with pytest.raises(ValueError):
+        de.VlmLogitSinglePassBackend(preset=de.CLIP_ROBOT_PRESET)
+    loader.assert_not_called()
+
+
+def test_calibrated_floor_cannot_be_relaxed_by_query_or_engine():
+    backend = Mock(requires_image=True, preset=de.CalibrationPreset("ensemble", 2, 0.8))
+    backend.logits.return_value = [[0.0, 4.0], [0.0, 4.0]]
+    request = batch([de.ChoiceQuery("c", "?", ["left", "right"], 0), de.BoolQuery("b", "?")])
+    out = de.DecisionEngine(backend, min_confidence=0).decide(request)
+    assert out["b"].probability == pytest.approx(de.softmax([0.0, 4.0], 2)[1])
+    assert all(d.abstain and d.escalate_to == "system2" for d in out.values())
+
+
+@pytest.mark.parametrize("preset", [de.CLIP_ROBOT_PRESET, de.VLM_ROBOT_PRESET])
+@pytest.mark.parametrize("robot", ["arm", "rover"])
+def test_fitted_view_rejects_unseen_or_changed_prompts_and_unsafe_routes(preset, robot):
+    backend = Mock(requires_image=True, preset=preset)
+    engine = de.DecisionEngine(backend)
+    qs = de.robot_review_queries(robot)
+    forward = de.DecideBatch(qs, jpeg_bytes=b"jpeg")
+    assert preset._profile(forward)
+    qs[0].options.reverse()
+    assert not preset._profile(forward)
+    fresh = de.robot_review_queries(robot)
+    assert fresh[0].options != qs[0].options
+    for request in (forward, de.DecideBatch(fresh[::-1], jpeg_bytes=b"jpeg"), batch(fresh)):
+        out = engine.decide(request)
+        assert all(d.reason == "outside_calibration" and d.abstain for d in out.values())
+    result = de.RobotActionRouter(engine).route(
+        batch(), robot=robot, tools={"forward": {}, "lift_up": {}}, goal="move"
+    )
+    assert result.choice is None and result.abstain
+    backend.logits.assert_not_called()
+
+
+@pytest.mark.parametrize("preset", [de.CLIP_ROBOT_PRESET, de.VLM_ROBOT_PRESET])
+def test_fitted_bias_and_disabled_queries(preset):
+    backend = Mock(requires_image=True, preset=preset)
+    request = de.DecideBatch(de.robot_review_queries("rover"), jpeg_bytes=b"frame")
+    fit = preset._profile(request)
+    backend.logits.return_value = [list(fit.adjustments[0].bias), [0, 0, 100, 0], [0, 100]]
+    out = de.DecisionEngine(backend).decide(request)
+    assert out["color"].abstain and out["color"].confidence == pytest.approx(0)
+    assert out["color"].choice is None
+    for name in ("direction", "close"):
+        assert out[name].confidence > 0.99
+        assert out[name].reason == "insufficient_calibration" and out[name].escalate_to == "system2"
+    for index, option in enumerate(request.queries[0].options):
+        row = list(fit.adjustments[0].bias)
+        row[index] += 10
+        backend.logits.return_value[0] = row
+        assert de.DecisionEngine(backend).decide(request)["color"].choice == option
+
+
+def test_out_of_view_abstains_before_encoding(monkeypatch):
+    backend = de.ClipSinglePassBackend.__new__(de.ClipSinglePassBackend)
+    backend.preset = de.CLIP_ROBOT_PRESET
+    request = de.DecideBatch(de.robot_review_queries("arm"), jpeg_bytes=b"frame")
+    image = Mock()
+    image.resize.return_value.tobytes.return_value = bytes(27)
+    monkeypatch.setattr(de, "_rgb", lambda b: image)
+    out = de.DecisionEngine(backend).decide(request)
+    assert all(d.abstain and d.reason == "outside_calibration" for d in out.values())
+    image.resize.return_value.tobytes.return_value = bytes(backend.preset._profile(request).scene.rgb)
+    monkeypatch.setattr(de, "_variation", lambda im: [0.0] * 6)
+    assert de._vision_image(request, backend.preset) is image
+    monkeypatch.setattr(de, "_variation", lambda im: [0.0, 0.0, 0.0, 0.0, 0.0, 100.0])
+    assert all(d.reason == "outside_calibration" for d in de.DecisionEngine(backend).decide(request).values())
+
+
+def test_clip_ensemble_normalizes_pools_and_caches(monkeypatch):
+    backend = de.ClipSinglePassBackend.__new__(de.ClipSinglePassBackend)
+    backend.preset = de.CalibrationPreset("ensemble", 1, 0.6)
+    backend._cache = OrderedDict()
+    backend._lock = Lock()
+    backend.device = "cpu"
+    backend.model = Mock()
+    backend.processor = Mock(
+        side_effect=lambda **kw: (
+            Inputs(input_ids=SimpleNamespace(shape=(8, 12))) if "text" in kw else Inputs(pixel_values="pixels")
+        )
+    )
+    monkeypatch.setattr(de, "_rgb", lambda b: "frame")
+    backend._torch = Mock(inference_mode=nullcontext)
+    features = SimpleNamespace(pooler_output="features")
+    backend.model.get_text_features.return_value = features
+    vectors = Mock()
+    pooled = vectors.reshape.return_value.mean.return_value
+    backend.model.get_image_features.return_value = SimpleNamespace(pooler_output="image")
+
+    class Image:
+        def __matmul__(self, matrix):
+            product = Mock()
+            product.__mul__ = Mock(return_value=[SimpleNamespace(tolist=lambda: [0, 9])])
+            return product
+
+    normalize = backend._torch.nn.functional.normalize
+    normalize.side_effect = [vectors, [Mock(), Mock()], Image(), Image()]
+    for _ in range(2):
+        assert backend.logits(batch(QUERIES[:1])) == [[0, 9]]
+    assert normalize.call_args_list[0].args == ("features",)
+    assert normalize.call_args_list[1].args == (pooled,)
+    vectors.reshape.assert_called_once_with(2, 4, -1)
+    vectors.reshape.return_value.mean.assert_called_once_with(dim=1)
+    prompts = backend.processor.call_args_list[0].kwargs["text"]
+    assert len(set(prompts)) == 8 and all("Inspect" in s for s in prompts)
+    backend.model.get_text_features.assert_called_once()
+    assert backend.model.get_image_features.call_count == 2 and len(backend._cache) == 2
+    backend.model.generate.assert_not_called()
+
+
+def test_vlm_compact_maps_yes_no_and_single_words_and_preserves_order():
+    backend = de.VlmLogitSinglePassBackend.__new__(de.VlmLogitSinglePassBackend)
+    backend.preset = de.VLM_ROBOT_PRESET
+    backend._smol = True
+    tokens = [" No", " Yes", " Green", " Orange", " Empty", " A", " B", " C", " D"]
+    tok = Mock()
+    tok.encode.side_effect = lambda s, **kw: [tokens.index(s)] if s in tokens else [99, 100]
+    tok.decode.side_effect = lambda ids: tokens[ids[0]]
+    backend.processor = SimpleNamespace(tokenizer=tok)
+    color, direction, close = de.robot_review_queries("rover")
+    assert backend._format(close)[1] == [0, 1]
+    assert backend._format(color)[1] == [2, 3, 4]
+    assert backend._format(direction)[1] == [5, 6, 7, 8]
+    color.options[:] = ["green cube", "green ball", "orange cube"]
+    assert backend._format(color)[1] == [5, 6, 7]
+
+
+def test_smol_cpu_uses_fp32_fit_and_explicit_offline_loading(monkeypatch):
+    torch = Mock()
+    transformers = Mock()
+    model = (
+        transformers.AutoModelForImageTextToText.from_pretrained.return_value.to.return_value.eval.return_value
+    )
+    model.config.model_type = "smolvlm"
+    deps = {"torch": torch, "transformers": transformers}
+    monkeypatch.setattr(de.importlib, "import_module", deps.__getitem__)
+    backend = de.VlmLogitSinglePassBackend(preset=de.VLM_ROBOT_PRESET, device="cpu")
+    assert backend.preset is de.VLM_CPU_ROBOT_PRESET
+    assert de.DecisionEngine(backend).temperature == de.VLM_CPU_ROBOT_PRESET.temperature
+    call = transformers.AutoModelForImageTextToText.from_pretrained.call_args
+    assert call.kwargs["local_files_only"] is True and call.kwargs["dtype"] is torch.float32
+    assert call.args[0] == "HuggingFaceTB/SmolVLM2-500M-Video-Instruct"
+    with pytest.raises(ValueError):
+        de.VlmLogitSinglePassBackend(preset=de.VLM_CPU_ROBOT_PRESET, device="cuda")
+    assert de.VlmLogitSinglePassBackend(device="cuda", preset=de.VLM_ROBOT_PRESET).preset is de.VLM_ROBOT_PRESET
+    assert de.VlmLogitSinglePassBackend().preset is None
+
+
+def test_mixed_option_logit_rows_share_one_forward(monkeypatch):
+    backend = de.VlmLogitSinglePassBackend.__new__(de.VlmLogitSinglePassBackend)
+    backend.preset = de.CalibrationPreset("letters", 1, 0.6)
+    backend.device = "cpu"
+    backend._smol = True
+    backend._lock = Lock()
+    monkeypatch.setattr(de, "_rgb", lambda b: "rgb")
+    backend._torch = Mock(inference_mode=nullcontext)
+    backend._torch.tensor.side_effect = lambda ids, **kw: ids
+    backend.processor = Mock(
+        return_value=Inputs(input_ids=SimpleNamespace(shape=(1, 4)), pixel_values="pixels")
+    )
+    backend.processor.apply_chat_template.side_effect = ["turn1", "turn1 next"]
+    labels = [" No", " Yes", " A", " B", " C"]
+    tok = backend.processor.tokenizer
+    tok.encode.side_effect = lambda s, **kw: [labels.index(s)] if s in labels else [30, 31]
+    tok.decode.side_effect = lambda ids: labels[ids[0]]
+
+    class Output:
+        def __getitem__(self, key):
+            assert key == (0, slice(None), [0, 1, 2, 3, 4])
+            return SimpleNamespace(tolist=lambda: [[1, 8, 99, 99, 99], [99, 99, 3, 4, 5]])
+
+    backend.model = Mock(return_value=SimpleNamespace(logits=Output()))
+    assert backend.logits(batch(QUERIES[:2])) == [[1, 8], [3, 4, 5]]
+    backend.model.assert_called_once()
+    backend.model.generate.assert_not_called()
+    assert backend.model.call_args.kwargs["logits_to_keep"] == [3, 5]

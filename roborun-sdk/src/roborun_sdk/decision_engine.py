@@ -246,6 +246,184 @@ def _decision(q: Query, p: list[float], confidence: float, reason: str | None) -
     )
 
 
+@dataclass(frozen=True)
+class _Scene:
+    questions: tuple[tuple[str, tuple[str, ...] | None], ...]
+    rgb: tuple[int, ...]
+    radius: float
+    max_variation: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class _Adjustment:
+    bias: tuple[float, ...]
+    enabled: bool
+
+
+@dataclass(frozen=True)
+class _Profile:
+    scene: _Scene
+    adjustments: tuple[_Adjustment, ...]
+
+
+@dataclass(frozen=True)
+class CalibrationPreset:
+    """Opt-in visual scoring parameters for a particular prompt format.
+
+    The supplied presets are limited to robot_review_queries batches and
+    matching simulator camera views. Use a separate fit for other domains.
+    """
+
+    style: Literal["ensemble", "letters", "words", "compact"]
+    temperature: float
+    min_confidence: float
+    profiles: tuple[_Profile, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.style not in ("ensemble", "letters", "words", "compact"):
+            raise ValueError("Unknown prompt style")
+        if not _number(self.temperature) or self.temperature <= 0 or not _unit(self.min_confidence):
+            raise ValueError("Invalid preset")
+
+    def _profile(self, batch: DecideBatch) -> _Profile | None:
+        if batch.instruction or any(isinstance(q, ScoreQuery) for q in batch.queries):
+            return None
+        signature = tuple(
+            (q.question, tuple(q.options) if isinstance(q, ChoiceQuery) else None) for q in batch.queries
+        )
+        return next((p for p in self.profiles if p.scene.questions == signature), None)
+
+
+# MuJoCo EGL calibration, eight frames per view. Each RGB centroid describes
+# a 3 x 3 thumbnail. Biases are equal-class means of centered option logits.
+# Disabled rows lack class support or leave-one-out accuracy of at least 75%.
+_ARM_SCENE = _Scene(
+    questions=(
+        ("Is a red cube visible on the table?", ("red cube on the table", "bare tabletop")),
+        ("Is there a tall yellow obstacle in the workspace?", None),
+        ("How high is the gripper above the table?", ("raised high", "lowered halfway", "near the table")),
+        ("How far apart are the gripper fingers?", ("wide open", "nearly closed")),
+    ),
+    rgb=(
+        (3, 8, 18, 6, 14, 29, 0, 1, 4)
+        + (69, 76, 82, 64, 66, 60, 48, 50, 48)
+        + (177, 182, 170, 130, 129, 118, 95, 93, 86)
+    ),
+    radius=34,
+    max_variation=(13, 15, 15, 17, 18, 19),
+)
+
+_ROVER_SCENE = _Scene(
+    questions=(
+        ("What color is the block on the floor?", ("green block", "orange block", "empty floor")),
+        ("Where is the block in the camera view?", ("left side", "center ahead", "right side", "empty floor")),
+        ("Is there a large obstacle very close to the camera?", None),
+    ),
+    rgb=(
+        (89, 90, 90, 110, 111, 111, 91, 91, 91)
+        + (55, 50, 40, 59, 54, 43, 55, 52, 40)
+        + (62, 54, 43, 65, 54, 43, 64, 54, 44)
+    ),
+    radius=37,
+    max_variation=(6, 4, 4, 10, 10, 9),
+)
+
+CLIP_ROBOT_PRESET = CalibrationPreset(
+    style="ensemble",
+    temperature=0.60650689,
+    min_confidence=0.6,
+    profiles=(
+        _Profile(
+            _ARM_SCENE,
+            (
+                _Adjustment((-0.51263285, 0.51263285), True),
+                _Adjustment((-0.302809, 0.302809), True),
+                _Adjustment((0.28193467, -0.4731659, 0.19123123), False),
+                _Adjustment((-0.23851812, 0.23851812), False),
+            ),
+        ),
+        _Profile(
+            _ROVER_SCENE,
+            (
+                _Adjustment((0.56651921, -0.23812273, -0.32839648), True),
+                _Adjustment((0.29572946, -0.46541637, 0.17449027, -0.00480336), False),
+                _Adjustment((0.0, 0.0), False),
+            ),
+        ),
+    ),
+)
+
+VLM_ROBOT_PRESET = CalibrationPreset(
+    style="compact",
+    temperature=0.25731695,
+    min_confidence=0.6,
+    profiles=(
+        _Profile(
+            _ARM_SCENE,
+            (
+                _Adjustment((1.13574219, -1.13574219), True),
+                _Adjustment((-0.42382812, 0.42382812), True),
+                _Adjustment((1.12760417, 0.81423611, -1.94184028), False),
+                _Adjustment((-1.01171875, 1.01171875), False),
+            ),
+        ),
+        _Profile(
+            _ROVER_SCENE,
+            (
+                _Adjustment((2.73813657, -0.9458912, -1.79224537), True),
+                _Adjustment((1.03100586, 0.86108398, -0.7668457, -1.12524414), False),
+                _Adjustment((0.0, 0.0), False),
+            ),
+        ),
+    ),
+)
+
+
+# The FP32 CPU path has different option priors from the FP16 accelerator.
+VLM_CPU_ROBOT_PRESET = CalibrationPreset(
+    style="compact",
+    temperature=0.26154172,
+    min_confidence=0.6,
+    profiles=(
+        _Profile(
+            _ARM_SCENE,
+            (
+                _Adjustment((0.84822547, -0.84822547), False),
+                _Adjustment((-0.19213569, 0.19213569), True),
+                _Adjustment((0.81683773, 0.60426055, -1.42109829), False),
+                _Adjustment((-0.62529242, 0.62529242), False),
+            ),
+        ),
+        _Profile(
+            _ROVER_SCENE,
+            (
+                _Adjustment((2.18707607, -1.36175534, -0.82532074), True),
+                _Adjustment((0.87064782, 0.65797487, -0.76060399, -0.76801869), False),
+                _Adjustment((0.0, 0.0), False),
+            ),
+        ),
+    ),
+)
+
+
+def robot_review_queries(robot: Literal["arm", "rover"]) -> list[Query]:
+    """Build fresh queries in the fitted order. Keep instruction empty."""
+    if robot == "arm":
+        scene, keys = _ARM_SCENE, ("cube", "obstacle", "height", "jaws")
+    elif robot == "rover":
+        scene, keys = _ROVER_SCENE, ("color", "direction", "close")
+    else:
+        raise ValueError("Unknown review scene")
+    return [
+        ChoiceQuery(key, question, list(options)) if options else BoolQuery(key, question)
+        for key, (question, options) in zip(keys, scene.questions)
+    ]
+
+
+class _OutsideCalibration(ValueError):
+    """The image is outside the fitted camera domain."""
+
+
 class DecisionEngine:
     """Score a batch once. Unknown, missing and ambiguous inputs escalate."""
 
@@ -253,12 +431,17 @@ class DecisionEngine:
         if not _number(temperature) or temperature <= 0 or not _unit(min_confidence):
             raise ValueError("Invalid calibration")
         self.backend = backend
-        self.temperature = temperature
+        preset = getattr(backend, "preset", None)
+        self.preset = preset if isinstance(preset, CalibrationPreset) else None
+        self.temperature = temperature * self.preset.temperature if self.preset else temperature
         self.min_confidence = min_confidence
 
     def decide(self, batch: DecideBatch) -> dict[str, Result]:
         _validate(batch)
         reason = _gate(batch, self.backend.requires_image)
+        profile = self.preset._profile(batch) if self.preset and self.preset.profiles else None
+        if self.preset and self.preset.profiles and profile is None:
+            reason = reason or "outside_calibration"
         if reason:
             return {q.id: _decision(q, [], 0, reason) for q in batch.queries}
         started = monotonic()
@@ -269,7 +452,12 @@ class DecisionEngine:
                 return {q.id: _decision(q, [], 0, reason) for q in batch.queries}
             if len(rows) != len(batch.queries):
                 raise ValueError("Unexpected batch length")
-            return {q.id: self._evaluate(q, row) for q, row in zip(batch.queries, rows)}
+            return {
+                q.id: self._evaluate(q, row, profile.adjustments[i] if profile else None)
+                for i, (q, row) in enumerate(zip(batch.queries, rows))
+            }
+        except _OutsideCalibration:
+            return {q.id: _decision(q, [], 0, "outside_calibration") for q in batch.queries}
         except (
             OSError,
             HTTPException,
@@ -283,16 +471,22 @@ class DecisionEngine:
         ):
             return {q.id: _decision(q, [], 0, "backend_error") for q in batch.queries}
 
-    def _evaluate(self, q: Query, row: Sequence[float] | None) -> Result:
+    def _evaluate(self, q: Query, row: Sequence[float] | None, fit: _Adjustment | None = None) -> Result:
         if row is None:
             return _decision(q, [], 0, "unknown_evidence")
         if len(row) != len(_options(q)):
             raise ValueError("Unexpected option count")
+        if fit:
+            row = [value - bias for value, bias in zip(row, fit.bias, strict=True)]
         p = softmax(row, self.temperature)
         entropy, margin = confidence_metrics(p)
         confidence = (1 - entropy + margin) / 2
         minimum = q.min_confidence if isinstance(q, ChoiceQuery) else self.min_confidence
+        if self.preset:
+            minimum = max(minimum, self.preset.min_confidence)
         reason = "low_confidence" if confidence < minimum or margin == 0 else None
+        if fit and not fit.enabled:
+            reason = "insufficient_calibration"
         return _decision(q, p, confidence, reason)
 
 
@@ -413,10 +607,49 @@ def _rgb(batch: DecideBatch) -> Any:
         return image.convert("RGB")
 
 
+def _variation(image: Any) -> list[float]:
+    """Mean absolute RGB differences along both axes of a small image."""
+    from PIL import ImageChops, ImageStat
+
+    small = image.resize((32, 24))
+    differences = []
+    for dx, dy in ((1, 0), (0, 1)):
+        a = small.crop((dx, dy, 32, 24))
+        b = small.crop((0, 0, 32 - dx, 24 - dy))
+        differences.extend(ImageStat.Stat(ImageChops.difference(a, b)).mean)
+    return differences
+
+
+def _vision_image(batch: DecideBatch, preset: CalibrationPreset | None) -> Any:
+    image = _rgb(batch)
+    if preset and preset.profiles:
+        profile = preset._profile(batch)
+        if profile is None:
+            raise _OutsideCalibration
+        scene = profile.scene
+        thumbnail = image.resize((3, 3)).tobytes()
+        if math.dist(thumbnail, scene.rgb) > scene.radius * math.sqrt(len(thumbnail)) or any(
+            v > limit for v, limit in zip(_variation(image), scene.max_variation, strict=True)
+        ):
+            raise _OutsideCalibration
+    return image
+
+
+def _captions(instruction: str, query: Query, option: str) -> tuple[str, ...]:
+    context = f"{instruction} {query.question}".strip()
+    return (
+        f"{context} {option}",
+        f"A robot camera view showing {option}. {context}",
+        f"A photo of {option} in a robot workspace. {context}",
+        f"{context} The image shows {option}.",
+    )
+
+
 class ClipSinglePassBackend:
     """One image projection and one similarity matrix per batch, with a bounded text cache."""
 
     requires_image = True
+    preset: CalibrationPreset | None = None
 
     def __init__(
         self,
@@ -424,7 +657,11 @@ class ClipSinglePassBackend:
         *,
         device: str = "cpu",
         local_files_only: bool = True,
+        preset: CalibrationPreset | None = None,
     ):
+        if preset and preset.style != "ensemble":
+            raise ValueError("Incompatible calibration preset")
+        self.preset = preset
         self._torch = importlib.import_module("torch")
         transformers = importlib.import_module("transformers")
         self.device = device
@@ -438,21 +675,32 @@ class ClipSinglePassBackend:
             .to(device)
             .eval()
         )
-        self._cache: OrderedDict[str, Any] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, ...], Any] = OrderedDict()
         self._lock = Lock()
 
     def logits(self, batch: DecideBatch) -> list[list[float]]:
-        prompts = [f"{batch.instruction} {q.question} {o}".strip() for q in batch.queries for o in _options(q)]
+        image = _vision_image(batch, self.preset)
+        prompts = [
+            _captions(batch.instruction, q, o)
+            if self.preset
+            else (f"{batch.instruction} {q.question} {o}".strip(),)
+            for q in batch.queries
+            for o in _options(q)
+        ]
         with self._lock, self._torch.inference_mode():
             missing = [s for s in dict.fromkeys(prompts) if s not in self._cache]
             if missing:
-                inputs = self.processor(text=missing, padding=True, truncation=False, return_tensors="pt").to(
+                phrases = [text for group in missing for text in group]
+                inputs = self.processor(text=phrases, padding=True, truncation=False, return_tensors="pt").to(
                     self.device
                 )
                 if inputs["input_ids"].shape[1] > 77:
                     raise ValueError("Option exceeds model context")
                 features = self.model.get_text_features(**inputs)
                 vectors = self._torch.nn.functional.normalize(getattr(features, "pooler_output", features))
+                if self.preset:
+                    pooled = vectors.reshape(len(missing), len(missing[0]), -1).mean(dim=1)
+                    vectors = self._torch.nn.functional.normalize(pooled)
                 for s, vector in zip(missing, vectors):
                     self._cache[s] = vector.clone()
             text = self._torch.stack([self._cache[s] for s in prompts])
@@ -460,7 +708,7 @@ class ClipSinglePassBackend:
                 self._cache.move_to_end(s)
             while len(self._cache) > 640:
                 self._cache.popitem(last=False)
-            pixels = self.processor(images=_rgb(batch), return_tensors="pt").to(self.device)
+            pixels = self.processor(images=image, return_tensors="pt").to(self.device)
             features = self.model.get_image_features(**pixels)
             image = self._torch.nn.functional.normalize(getattr(features, "pooler_output", features))
             scores = ((image @ text.T) * self.model.logit_scale.exp())[0].tolist()
@@ -476,11 +724,13 @@ def _prompt(q: Query) -> str:
 class VlmLogitSinglePassBackend:
     """Pack causal question turns behind one image and read each answer position.
 
-    Each option maps to a verified single-token letter. No answer is fed back.
+    Each option maps to one verified letter or word token. No answer is fed back.
     Later positions see prior questions, so keep the query order stable.
+    VLM_ROBOT_PRESET selects the corresponding FP32 profile on CPU.
     """
 
     requires_image = True
+    preset: CalibrationPreset | None = None
 
     def __init__(
         self,
@@ -488,7 +738,15 @@ class VlmLogitSinglePassBackend:
         *,
         device: str = "cpu",
         local_files_only: bool = True,
+        preset: CalibrationPreset | None = None,
     ):
+        if preset and preset.style not in ("letters", "words", "compact"):
+            raise ValueError("Incompatible calibration preset")
+        if preset is VLM_ROBOT_PRESET and device.startswith("cpu"):
+            preset = VLM_CPU_ROBOT_PRESET
+        if preset is VLM_CPU_ROBOT_PRESET and not device.startswith("cpu"):
+            raise ValueError("CPU calibration requires the FP32 CPU backend")
+        self.preset = preset
         self._torch = importlib.import_module("torch")
         transformers = importlib.import_module("transformers")
         self.device = device
@@ -506,27 +764,50 @@ class VlmLogitSinglePassBackend:
             .eval()
         )
         self._smol = self.model.config.model_type == "smolvlm"
+        if preset and preset.profiles and not self._smol:
+            raise ValueError("Robot VLM calibration requires SmolVLM2")
         self._lock = Lock()
 
-    def _tokens(self, n: int) -> list[int]:
+    def _tokens(self, words: Sequence[str]) -> list[int]:
         tok = self.processor.tokenizer
         labels = []
-        for i in range(n):
-            letter = (" " if self._smol else "") + chr(65 + i)
+        for word in words:
+            letter = (" " if self._smol else "") + word
             ids = tok.encode(letter, add_special_tokens=False)
             if len(ids) != 1 or tok.decode(ids) != letter or ids[0] in labels:
                 raise ValueError("Ambiguous option token")
             labels.append(ids[0])
         return labels
 
+    def _format(self, q: Query) -> tuple[str, list[int]]:
+        options = _options(q)
+        letters = [chr(65 + i) for i in range(len(options))]
+        if not self.preset:
+            return _prompt(q), self._tokens(letters)
+        if isinstance(q, BoolQuery):
+            return f"{q.question} Answer Yes or No.", self._tokens(["No", "Yes"])
+        if self.preset.style == "compact" and len(options) == 2:
+            return _prompt(q), self._tokens(letters)
+        if self.preset.style in ("words", "compact"):
+            words = [option.split()[0].capitalize() for option in options]
+            try:
+                ids = self._tokens(words)
+            except ValueError:
+                pass  # A multi-token or repeated prefix needs letter labels.
+            else:
+                return f"{q.question} Answer with one word: {', '.join(words)}.", ids
+        choices = " ".join(f"{key}) {value}" for key, value in zip(letters, options))
+        return f"{q.question} {choices} Answer with one letter.", self._tokens(letters)
+
     def logits(self, batch: DecideBatch) -> list[list[float]]:
-        labels = self._tokens(max(len(_options(q)) for q in batch.queries))
+        prompts = [self._format(q) for q in batch.queries]
+        labels = list(dict.fromkeys(token for _, ids in prompts for token in ids))
         messages = []
         previous = ""
         positions = []
         with self._lock, self._torch.inference_mode():
-            for i, q in enumerate(batch.queries):
-                content = [{"type": "text", "text": _prompt(q)}]
+            for i, (question, _) in enumerate(prompts):
+                content = [{"type": "text", "text": question}]
                 if not i:
                     content[0]["text"] = batch.instruction + "\n" + content[0]["text"]
                     content.insert(0, {"type": "image"})
@@ -535,7 +816,7 @@ class VlmLogitSinglePassBackend:
                     messages, tokenize=False, add_generation_prompt=True
                 )
                 if not i:
-                    image = _rgb(batch)
+                    image = _vision_image(batch, self.preset)
                     if self._smol:
                         self.processor.image_processor.do_image_splitting = False
                         self.processor.image_processor.size = {"longest_edge": 512}
@@ -560,7 +841,7 @@ class VlmLogitSinglePassBackend:
             rows = output.logits[0, :, labels].tolist()
         if len(rows) != len(batch.queries):
             raise ValueError("Unexpected answer positions")
-        return [row[: len(_options(q))] for q, row in zip(batch.queries, rows)]
+        return [[row[labels.index(token)] for token in ids] for (_, ids), row in zip(prompts, rows)]
 
 
 class LocalLogprobsBackend:

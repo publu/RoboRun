@@ -386,7 +386,13 @@ class World:
             if path == "/v1/stop":
                 self.pending = None
                 self.epoch += 1
-                self.d.ctrl[:] = self.d.qpos[:5] if self.arm else 0
+                # Solver tolerances can leave a resting jaw slightly beyond its
+                # limit. Bound only the STOP hold setpoint, never measured pose.
+                if self.arm:
+                    lo, hi = self.m.jnt_range[:5].T
+                    self.d.ctrl[:] = np.clip(self.d.qpos[:5], lo, hi)
+                else:
+                    self.d.ctrl[:] = 0
                 self.d.qvel[:] = 0
                 mj.mj_forward(self.m, self.d)
                 if self.running():

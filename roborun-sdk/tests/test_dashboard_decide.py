@@ -1,5 +1,7 @@
 """Exercise the station HTTP boundary with isolated telemetry and planner peers."""
 import base64
+from dataclasses import asdict
+import io
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,7 +58,11 @@ def post(port, path, body, headers, code=200):
     try:
         conn.request("POST", "/v1/"+path, json.dumps(body), headers)
         r = conn.getresponse()
-        data = json.loads(r.read())
+        raw = r.read()
+        data = json.loads(raw)
+        if r.status == 200 and headers.get("Accept") == STRICT:
+            assert r.headers["Content-Type"] == STRICT
+            assert raw == json.dumps(data, allow_nan=False).encode()
         assert r.status == code, data
         return data, r.headers
     finally:
@@ -196,12 +202,13 @@ def test_reject_logprob_destinations(station, monkeypatch, host):
 
 def test_unavailable_optional_backend(station, monkeypatch):
     def absent(**options):
-        assert options == {"local_files_only": True}
+        assert options == {"local_files_only": True, "preset": adapter.de.VLM_ROBOT_PRESET}
         raise ImportError
     monkeypatch.setitem(adapter._VISUAL, "vlm", absent)
     consent(station, "vlm")
     result = station.request(dict(BODY, camera="top", backend="vlm"))[0]
     assert result["backend"] == "predicate" and result["results"]["ready"]["value"]
+    assert "calibrated" not in result and "preset_name" not in result
     assert not station.world.frames
 
 
@@ -348,3 +355,83 @@ def test_predicate_does_not_borrow_other_camera_age(station):
     station.world.status["cameras"]["right"]["age_ms"] = True
     assert station.request(req)[0]["results"]["fresh"]["reason"] == "camera_stale"
     assert not station.world.frames
+
+
+def _review_request(name):
+    de = adapter.de
+    return dict(backend=name, camera="top", queries=[
+        dict(type="choice" if isinstance(q, de.ChoiceQuery) else "bool", **asdict(q))
+        for q in de.robot_review_queries("arm")])
+
+
+@pytest.mark.parametrize("name,effective", [
+    ("clip", "CLIP_ROBOT_PRESET"), ("vlm", "VLM_ROBOT_PRESET"), ("vlm", "VLM_CPU_ROBOT_PRESET")])
+def test_calibrated_visual_contract(station, monkeypatch, name, effective):
+    de = adapter.de
+    loads, forwards = [], []
+
+    def logits(batch):
+        forwards.append(batch.camera)
+        return [[0, 10], [0, 10], [0, 0, 10], [0, 10]]
+
+    def load(**kwargs):
+        loads.append(kwargs)
+        return SimpleNamespace(requires_image=True, preset=getattr(de, effective), logits=logits)
+
+    monkeypatch.setitem(adapter._VISUAL, name, load)
+    body = _review_request(name)
+    station.request(body, 400)
+    consent(station, name)
+    station.request(dict(body, temperature=.01), 400)
+    assert not loads and not station.world.frames
+    normal, _ = station.request(body)
+    assert normal["calibrated"] and normal["preset_name"] == effective
+    assert normal["review_only"] and not normal["motor_access"]
+    strict, headers = station.request(body, Accept=STRICT)
+    assert list(strict) == ["backend", "review_only", "results"]
+    assert strict == {k: normal[k] for k in strict}
+    assert headers["X-RoboRun-Motor-Access"] == "false"
+    assert headers["X-RoboRun-Measurement-Source"] == "fixture"
+    assert float(headers["X-RoboRun-Decision-Latency-Ms"]) >= 0
+    assert loads == [dict(local_files_only=True, preset=getattr(de, name.upper()+"_ROBOT_PRESET"))]
+    assert forwards == ["top", "top"]
+    if name == "vlm":
+        assert not normal["results"]["obstacle"]["abstain"]
+    changed = station.request(dict(body, queries=body["queries"][::-1]))[0]
+    assert all(row["abstain"] and row["reason"] == "outside_calibration"
+               for row in changed["results"].values())
+    assert len(forwards) == 2
+
+
+@pytest.mark.parametrize("name", ["clip", "vlm"])
+def test_calibrated_cover_rejected_before_encoding(station, monkeypatch, name):
+    image = pytest.importorskip("PIL.Image")
+    buf = io.BytesIO()
+    image.new("RGB", (640, 480), "black").save(buf, "JPEG")
+    de = adapter.de
+
+    def load(*, preset, local_files_only):
+        def logits(batch):
+            de._vision_image(batch, preset)
+            pytest.fail("covered camera reached encoder")
+        return SimpleNamespace(requires_image=True, preset=preset, logits=logits)
+
+    monkeypatch.setitem(adapter._VISUAL, name, load)
+    consent(station, name)
+    body = dict(_review_request(name), jpeg_base64=base64.b64encode(buf.getvalue()).decode())
+    result, headers = station.request(body, Accept=STRICT)
+    assert headers["X-RoboRun-Measurement-Source"] == "replay"
+    assert not station.world.frames
+    for row in result["results"].values():
+        assert row["reason"] == "outside_calibration" and row["abstain"]
+        assert row["escalate_to"] == "system2"
+
+
+def test_simulator_calibration_never_authenticates_physical_view(station, monkeypatch):
+    monkeypatch.setitem(station.agent.flags, "simulated", False)
+    station.world.status["motion_gate"] = {"calibrated": True}
+    station.request(dict(cameras=["top"], simulated=False, decision_backend="clip",
+                         data=["jpeg", "instruction", "queries"]), path="agent/consent")
+    result = station.request(_review_request("clip"))[0]
+    assert "calibrated" not in result and not station.world.frames
+    assert all(r["abstain"] and r["reason"] == "outside_calibration" for r in result["results"].values())

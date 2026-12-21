@@ -11,6 +11,7 @@ from .dashboard_agent import AgentRequestError, READINESS_MESSAGES
 
 _QUERIES = {"bool": de.BoolQuery, "choice": de.ChoiceQuery, "score": de.ScoreQuery}
 _VISUAL = {"clip": de.ClipSinglePassBackend, "vlm": de.VlmLogitSinglePassBackend}
+_PRESETS = {"clip": de.CLIP_ROBOT_PRESET, "vlm": de.VLM_ROBOT_PRESET}
 _FIELDS = {"backend", "camera", "instruction", "queries", "route", "mode",
            "min_confidence", "temperature", "telemetry", "jpeg_base64"}
 # Only semantic aliases for known station tools. No default distances or angles.
@@ -41,6 +42,9 @@ def _parse(body, world):
     floor = body.get("min_confidence", .6)
     temperature = body.get("temperature", 1)
     if not de._unit(floor) or not de._number(temperature) or temperature <= 0:
+        raise ValueError
+    # The fitted temperature is part of the profile, not a user tuning knob.
+    if name in _PRESETS and temperature != 1:
         raise ValueError
     floor = max(.6, floor)
     instruction = body.get("instruction", "")
@@ -234,9 +238,13 @@ def decide(agent, body, session):
     name, batch, route, temperature, floor = _parse(body, world)
     replay = "telemetry" in body or "jpeg_base64" in body
 
+    preset_name = None
+
     def response(**data):
         result = dict(backend=name, review_only=True, motor_access=False,
                       latency_ms=round((time.monotonic()-started)*1000, 3), **data)
+        if preset_name:
+            result.update(preset_name=preset_name, calibrated=True)
         if replay:
             result["measurement_source"] = "replay"
         return result
@@ -282,14 +290,26 @@ def decide(agent, body, session):
         if route:
             return abstain("replay_only")
     if name in _VISUAL:
+        # These profiles are fitted only to simulated views. In particular,
+        # a visually similar physical camera is not evidence of calibration.
+        if not agent.flags["simulated"]:
+            return abstain("outside_calibration")
         # Slow imports and inference must never hold the station lock or delay STOP.
         with agent.decision_load_lock:
             if cancel.is_set():
                 return abstain("session_changed")
             try:
                 if name not in agent.decision_models:
-                    agent.decision_models[name] = _VISUAL[name](local_files_only=True)
+                    agent.decision_models[name] = _VISUAL[name](
+                        local_files_only=True, preset=_PRESETS[name])
                 backend = agent.decision_models[name]
+                # SmolVLM2 switches to a distinct FP32 fit on CPU. Report
+                # the effective preset, including on out-of-domain abstentions.
+                actual = getattr(backend, "preset", None)
+                if actual is _PRESETS[name]:
+                    preset_name = name.upper() + "_ROBOT_PRESET"
+                elif name == "vlm" and actual is de.VLM_CPU_ROBOT_PRESET:
+                    preset_name = "VLM_CPU_ROBOT_PRESET"
             except (ImportError, OSError, RuntimeError, AttributeError, ValueError):
                 name = "predicate"
         # Cold model setup can outlast the original telemetry sample.

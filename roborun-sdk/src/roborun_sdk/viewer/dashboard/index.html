@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <meta name="referrer" content="no-referrer"><title>RoboRun · Workspace</title>
-<link rel="stylesheet" href="/ui/dashboard.css?v=0.1.13-3a826132">
-<script defer src="/ui/local-robot.js?v=0.1.13-65dfd4de"></script><script defer src="/ui/dashboard.js?v=0.1.13-27f922e5"></script>
+<link rel="stylesheet" href="/ui/dashboard.css?v=0.1.14-6626e39f">
+<script defer src="/ui/local-robot.js?v=0.1.14-65dfd4de"></script><script defer src="/ui/dashboard.js?v=0.1.14-7546faeb"></script>
 </head>
 <body>
 <header class="topbar">
@@ -36,6 +36,7 @@
   <div id="empty" class="camera-empty">Connect a station to see its cameras</div>
   <section id="work" hidden>
     <div class="view-label"><i id="feedDot" class="dot"></i><strong id="cameraName"></strong><span id="feed-age"></span></div>
+    <span id="frameNote" hidden></span>
     <div id="tiles" class="wrist-views"></div>
     <div class="bottom-tools tool-row">
       <button id="fit" aria-label="Fill view" class="small-button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></svg><span id="fitLabel">Fill</span></button>
@@ -113,6 +114,7 @@
     <section class="activity glass" id="activity" hidden>
       <button id="retryStop" hidden>Retry Stop</button>
       <div class="row"><strong id="activityTitle"></strong><button class="close" id="activityClose" aria-label="Dismiss activity">×</button></div>
+      <div id="executionProgress" hidden><progress max="1" aria-label="Measured progress"></progress><span class="chip"></span></div>
       <div id="activityBody"><div id="cardScroll" tabindex="0" aria-label="Request and preview">
         <span class="chip" id="unverified" hidden>Unverified model text</span>
         <div id="verdict" hidden><i id="verdictDot" class="dot"></i><strong id="verdictText"></strong></div>
@@ -134,9 +136,11 @@
 <footer class="bottom-bar">
   <form id="task" class="composer">
     <textarea id="instruction" aria-label="Instruction or question" rows="1" placeholder="Ask about the view or tell the robot what to do…"></textarea>
+    <div class="prompt-options">
     <button id="questionsOnly" class="chip warn" type="button" title="Feedback missing. Open Diagnostics" hidden>Questions only</button>
     <button class="model-menu" id="model" aria-controls="config" type="button" aria-expanded="false"><i class="model-orb"></i><span id="modelName">Choose model</span>⌄</button>
     <button id="compareOpen" type="button" title="Compare checked models" aria-label="Compare models" disabled>Compare</button>
+    </div>
     <div class="send-slot"><button type="button" id="composerStop" class="composer-stop" hidden><i class="stop-square"></i>Stop</button>
     <button class="send-button" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
     </div>
@@ -144,14 +148,16 @@
   <button class="mode-caption" id="caption">Enter to send · Esc stops</button>
 </footer>
 <aside class="planner-panel glass" id="config" hidden>
-  <div class="row"><small>Robot Model Hub</small><button class="close" id="modelClose" aria-label="Close model settings">×</button></div>
+  <div class="row"><small>Robot model hub</small><button class="close" id="modelClose" aria-label="Close model settings">×</button></div>
   <div class="model-options">
 <button id="astraModel">GPT-6.3 Astra<span>OpenAI · signed in on this station</span></button>
 <button id="localModel">Qwen3-VL-2B<span>Local · Runs on this computer</span></button>
 <button id="httpModel">Your own endpoint<span>OpenAI- or Anthropic-compatible URL</span></button>
 </div>
 <div class="hub-status"><span id="modelStatus" role="status"></span><button id="editModel" class="text-button">Edit model ID</button></div>
-<div id="hubScroll"><p id="codexNote"></p>
+<p id="codexNote"></p>
+<label class="share" id="modelShare" hidden><input type="checkbox" id="modelConsent" autocomplete="off"><span id="modelSharing"></span></label>
+<div id="hubScroll">
 <form id="settings" hidden><label id="protocolField" hidden>Protocol<select id="protocol"><option value="codex">OpenAI · signed in</option><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
 
 <label id="urlField" hidden>Full inference URL<input id="endpoint" type="url" disabled placeholder="http://127.0.0.1:18080/v1/chat/completions"></label>
@@ -160,7 +166,6 @@
 <button id="saveModel" class="primary">Save &amp; check</button>
 <p id="httpNote" hidden>Set credentials on the station. Never paste keys here.</p></form>
 
-  <label class="share" id="modelShare"><input type="checkbox" id="modelConsent" autocomplete="off"><span id="modelSharing"></span></label>
 <section id="localPresets"><small>Local models</small>
   <div class="row"><button data-port="11434">Ollama</button><button data-port="8000">vLLM</button><button data-port="1234">LM Studio</button></div>
   <button id="detectModels" class="text-button">Detect running local models</button><div id="detected" role="status"></div>
@@ -180,7 +185,7 @@
       <div class="segments" id="startKind" role="group" aria-label="Station to start"><button data-kind="arm">Simulated arm</button><button data-kind="rover">Simulated rover</button><button data-kind="robot">My robot</button></div>
       <ol class="start-steps">
         <li id="stepInstall"><span id="installLabel">Install · Python 3.12</span>
-          <div class="cmd"><code id="cmdInstall" data-sim="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.13/roborun_station-0.1.13-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.13/roborun_sdk-0.1.13-py3-none-any.whl' mujoco==3.17.0" data-robot="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.13/roborun_station-0.1.13-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.13/roborun_sdk-0.1.13-py3-none-any.whl"></code><button class="copy">Copy</button></div></li>
+          <div class="cmd"><code id="cmdInstall" data-sim="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl' mujoco==3.17.0" data-robot="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl"></code><button class="copy">Copy</button></div></li>
         <li id="stepStart"><span id="startLabel">Start the station</span>
           <div class="cmd" id="startBox"><code id="cmdStart"></code><button class="copy">Copy</button></div></li>
       </ol>
@@ -230,7 +235,7 @@
 
 <form id="correct" hidden><p id="correctionSource"></p><p>Correct from the current robot pose. Check the live camera before approval.</p>
 <label>Action <select id="tool"></select></label><div id="args"></div><button id="reviewCorrection" type="submit">Review correction</button></form>
-<div id="learning" hidden><h2 class="section-title">DAgger Learning</h2><div id="scores"></div>
+<div id="learning" hidden><h2 class="section-title">DAgger learning</h2><div id="scores"></div>
 <button id="runAll" class="primary">Export, train and evaluate</button><p>Evaluations do not activate a policy.</p>
 <div id="steps" class="steps"><button id="export"></button><button id="train"></button><button id="eval"></button></div>
 <p id="pair"></p>
@@ -287,7 +292,8 @@
       <button id="evalCompare" hidden>Compare on a frame</button>
     </div>
     <p id="metric" class="hint"></p><div id="leaderboard" role="tabpanel" aria-label="Evaluation results"></div>
-    <aside id="policyDrawer" class="glass" hidden><button class="close" id="drawerClose" aria-label="Close policy details">×</button><div id="policyDetail"></div></aside>
-  </div>
+    </div>
+  <div id="policyShade" hidden></div>
+  <aside id="policyDrawer" class="glass" aria-label="Policy details" hidden><button class="close" id="drawerClose" aria-label="Close policy details">×</button><div id="policyDetail"></div></aside>
 </dialog>
 </body></html>

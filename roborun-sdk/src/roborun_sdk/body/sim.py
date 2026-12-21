@@ -67,8 +67,10 @@ class BodySim:
         self._settle()
         self._renders = queue.Queue()
         self._closed = threading.Event()
-        threading.Thread(target=self._render_loop, name='body-sim-render', daemon=True).start()
-        threading.Thread(target=self._motion_loop, name='body-sim-motion', daemon=True).start()
+        self._workers = (threading.Thread(target=self._render_loop, name='body-sim-render', daemon=True),
+                         threading.Thread(target=self._motion_loop, name='body-sim-motion', daemon=True))
+        for worker in self._workers:
+            worker.start()
         self.base = SimBase(self)
         self.head = SimHead(self)
 
@@ -201,8 +203,7 @@ class BodySim:
         deadman = float(self.motion['deadman_s'])
         rate = float(self.robot['limits'].get('head_rate_rad_s') or 1.5)
         last = time.monotonic()
-        while not self._closed.is_set():
-            time.sleep(dt)
+        while not self._closed.wait(dt):
             now = time.monotonic(); step = min(now - last, .05); last = now
             with self.lock:
                 fresh = not self.stopping and now - self.target_t <= deadman
@@ -287,10 +288,11 @@ class BodySim:
             renderer.close()
 
     def _render(self, depth=False):
-        with self.lock:
-            qpos, pose = self._qpos(), self.pose.copy()
         done, box = threading.Event(), {}
-        self._renders.put((done, box, qpos, pose, depth))
+        with self.lock:
+            if self._closed.is_set():
+                raise RuntimeError('the simulated head camera is closed')
+            self._renders.put((done, box, self._qpos(), self.pose.copy(), depth))
         if not done.wait(30.):
             raise RuntimeError('the simulated head camera did not render in 30 s')
         if 'error' in box:
@@ -311,20 +313,7 @@ class BodySim:
                     T_base_camera=T, odom=dict(x=float(pose[0]), y=float(pose[1]), yaw=float(pose[2])))
 
     def frame(self):
-        with self.lock:
-            qpos, pose, head = self._qpos(), self.pose.copy(), self.head_q.copy()
-        done, box = threading.Event(), {}
-        self._renders.put((done, box, qpos, pose))
-        if not done.wait(30.):
-            raise RuntimeError('the simulated head camera did not render in 30 s')
-        if 'error' in box:
-            raise RuntimeError(f'the simulated head camera cannot render here ({box["error"]}): set MUJOCO_GL=egl or osmesa')
-        rgb, R_mj, p, pose = box['out']
-        R_cv = R_mj @ np.diag([1., -1., -1.])                 # MuJoCo camera (x right, y up, z back) -> OpenCV (x right, y down, z forward)
-        x, y, yaw = pose
-        c, s = math.cos(yaw), math.sin(yaw)
-        R_wb = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.]])
-        T = np.eye(4); T[:3, :3] = R_wb.T @ R_cv; T[:3, 3] = R_wb.T @ (p - np.array([x, y, 0.]))
+        rgb, T, _ = self._render()
         hs = self.head_state()
         return dict(jpeg=encode_jpeg(rgb), width=self.size[0], height=self.size[1],
                     intrinsics=profiles.intrinsics(self.size[0], self.size[1], self.hfov),
@@ -332,9 +321,15 @@ class BodySim:
                     pitch=hs['pitch'], yaw=hs['yaw'])
 
     def close(self):
-        if not self._closed.is_set():
-            self._closed.set()
-            self._renders.put(None)
+        # Queue shutdown after accepted renders, then let the owning thread
+        # release its EGL context before interpreter teardown.
+        with self.lock:
+            if not self._closed.is_set():
+                self._closed.set()
+                self._renders.put(None)
+        for worker in self._workers:
+            if worker is not threading.current_thread():
+                worker.join(timeout=30.)
 
 
 class SimBase(BaseAdapter):

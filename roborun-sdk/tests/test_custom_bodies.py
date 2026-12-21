@@ -649,3 +649,19 @@ def test_the_example_install_puts_the_rover_where_roborun_up_reads_it(home):
     assert (home / 'bodies' / 'my_rover.yaml').is_file() and (home / 'bodies' / 'my_rover.xml').is_file()
     assert profiles.load('my_rover')['sim']['model'] == str(home / 'bodies' / 'my_rover.xml')
     assert 'roborun up --profile my_rover --sim room' in out.stdout
+
+
+@pytest.mark.skipif(os.getenv("ROBORUN_TEST_MUJOCO_STATION") != "1", reason="requires EGL")
+def test_sim_close_drains_render_and_motion_workers(home):
+    from roborun_sdk.body.sim import BodySim
+
+    sim = BodySim(profiles.add_file(EXAMPLES / "my_rover.yaml"), scene="room")
+    try:
+        assert sim.head.frame()["jpeg"].startswith(b"\xff\xd8")
+        assert sim.head.depth()["depth_m"].size
+    finally:
+        sim.close()
+    sim.close()
+    assert not any(t.is_alive() for t in sim._workers)
+    with pytest.raises(RuntimeError, match="closed"):
+        sim.head.frame()
