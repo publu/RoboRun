@@ -9,14 +9,10 @@ import pytest
 SDK = Path(__file__).parents[1]
 UI = "roborun_sdk/viewer/dashboard/"
 FILES = ["index.html", "dashboard.css", "dashboard.js", "local-robot.js", "roving.html"]
-BANNED = re.compile(r"\b(?:fal|minimax|dreamlab|sol|h3|agentic)\b", re.I)
+BANNED = re.compile(r"\b(?:f-?al|mini-?max|dream-?labs?|s-?ol|h-?3|agent-?ic)\b", re.I)
 
 
 def check(name, text):
-    if name.endswith(".html"):
-        text = re.sub(r"</?h3(?=[\s>])", "<heading", text)
-    if name.endswith(".css"):
-        text = re.sub(r"\bh3(?=\s*[{,])", "heading", text)
     assert not BANNED.search(text), name
 
 
@@ -33,3 +29,11 @@ def test_wheel_wording():
         metadata, = [n for n in z.namelist() if n.endswith(".dist-info/METADATA")]
         for name in [metadata, "roborun_sdk/_docs/README.md", *(UI+n for n in FILES)]:
             check(name, z.read(name).decode())
+        # Also scan bundled examples, docs, code and distribution records.
+        for name in z.namelist():
+            check(name, name)
+            try:
+                text = z.read(name).decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            check(name, text)

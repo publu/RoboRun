@@ -1,9 +1,9 @@
-"""The YAM tool pose Roborun sends to dream-1-beta is the one DreamLabs' own `dream_ik` computes.
+"""The YAM tool pose Roborun sends to dream-1-beta is the one Dream Labs' own `dream_ik` computes.
 
 The expected values were computed with `dream_ik.solver._tool_fk` on `build_arm('yam', 'right', 'tcp')` and
-`dream_ik.decode.mat_to_rot6d`, from DreamLabs' `dreamlabs` 1.0.42 wheel (JAX in float32, so they agree to about 1e-7).
-The zero pose is also what DreamLabs' client sent for both arms with `ik: {arm: 'yam', head: 'joint'}`: xyz
-(0.245, 0, 0.164), rot6 (0, 1, 0, 0, 0, 1). Standard library only: no DreamLabs package is needed to run this.
+`dream_ik.decode.mat_to_rot6d`, from Dream Labs' `dream` 1.0.42 wheel (JAX in float32, so they agree to about 1e-7).
+The zero pose is also what Dream Labs' client sent for both arms with `ik: {arm: 'yam', head: 'joint'}`: xyz
+(0.245, 0, 0.164), rot6 (0, 1, 0, 0, 0, 1). Standard library only: no Dream Labs package is needed to run this.
 """
 import math
 

@@ -11,6 +11,16 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.15
+
+- **Added** the station model catalog, endpoint checks, local discovery and
+  a camera-specific calibration indicator. Visual presets are limited to the
+  stock simulated arm front view and remain review only.
+- **Changed** optional install extras to `dream` and `dream-data`.
+  See [policy setup](docs/BUILDING.md#run-a-dream-policy) for migration.
+- **Changed** `Robot.plan` to use the station default when no provider is named.
+  Requests with an explicit provider preserve the caller's choice.
+
 ## 0.1.10
 
 - Dashboard review now separates readiness, pose changes and model errors. Camera and motion previews adapt to the selected robot.
@@ -69,15 +79,15 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   (outside sqlite). `local_proxy` exposes `GET /v1/history`, `GET /v1/history/{id}`,
   `GET /v1/history/{id}/frames/{camera}/{frame}.jpg`, `GET /v1/tasks/{id}/telemetry`, and `GET /v1/telemetry/recent`
   directly from local files for both `app.roborun.app/history` and `roborun view`.
-- `Robot.with_policy()` and `Robot.check_policy()` let programs switch between Roborun's hosted API, DreamLabs
-  (`provider='dreamlabs'`), and custom policies on the same `Robot` client with the same `Task` return shape, `mode='preview'`
+- `Robot.with_policy()` and `Robot.check_policy()` let programs switch between Roborun's hosted API, Dream Labs
+  (`provider='dream'`), and custom policies on the same `Robot` client with the same `Task` return shape, `mode='preview'`
   shadow runs, Stop, limits, recordings, and datasets.
-- DreamLabs provider ergonomics & reliability: `dreamlabs` now defaults `--model` / `model=` to `dreamlabs/dream-1-beta`
+- Dream Labs provider ergonomics & reliability: `dream` now defaults `--model` / `model=` to `dream-1-beta`
   (and accepts `dream-1` / `dream-1-beta` aliases), prefers `per_key` action parts for `dream-1-ft:` fine-tunes, restores
   `DREAM_LOG_DIR` on `close()`, logs `gateway_ms` and `network_ms` in `requests.jsonl`, refreshes a cold session's expired
   first chunk before taking the lease, and exposes `roborun policy --sim`, `--station`, and `--camera-socket` plus
-  `roborun dreamlabs models [--sync]`, `roborun dreamlabs datasets`, and `finetune` hyperparameters (`--lr`, `--use-eef`,
-  `--lr-schedule`, `--resume-from`, `--base-share`). `policy` and `dreamlabs` are now listed in `roborun --help`.
+  `roborun dream models [--sync]`, `roborun dream datasets`, and `finetune` hyperparameters (`--lr`, `--use-eef`,
+  `--lr-schedule`, `--resume-from`, `--base-share`). `policy` and `dream` are now listed in `roborun --help`.
 - Camera cards (`robot.yaml` `card:` and `roborun_sdk.camera_card.outbound()`) now accept optional `description` (up to
   400 characters) and `fingers` (up to 200 characters) so custom cameras and wrist grippers describe themselves accurately
   to the motion service.
@@ -130,19 +140,19 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   (`--yes` for one run, `consent=True` in Python). Built-in providers: `hold` and `replay`; your own from a file, a
   module or a `roborun.policies` entry point. `examples/my_policy.py` sways a wrist. New in this release and not on the
   stable surface: it may change within 0.1.
-- Run a DreamLabs policy ([Run a DreamLabs policy](docs/BUILDING.md#run-a-dreamlabs-policy)): the `dreamlabs` provider runs
-  DreamLabs' Dream-1 (`dreamlabs/dream-1-beta`, on two YAM arms) or your own fine-tune through DreamLabs' client
-  (`pip install 'roborun-sdk[dreamlabs]'`, `dreamlabs-client` 1.1.7 or later 1.x), with every Roborun limit, Stop and record
-  of a policy run. Credentials stay in DreamLabs' own files and variables, and Roborun never reads the key. The consent text
-  lists what goes to DreamLabs, and DreamLabs' client-side recorder stays off unless `--option record=true`. The base model
-  runs only on arms whose joint convention was checked against DreamLabs' YAM configuration (the YAM today). dream-1-beta
-  also gets each arm's tool pose, computed by Roborun in the tool frame of DreamLabs' own YAM kinematics (Apache-2.0,
+- Run a Dream Labs policy ([Run a Dream Labs policy](docs/BUILDING.md#run-a-dream-policy)): the `dream` provider runs
+  Dream Labs' Dream-1 (`dream-1-beta`, on two YAM arms) or your own fine-tune through Dream Labs' client
+  (`pip install 'roborun-sdk[dream]'`, `dreamlabs_client` 1.1.7 or later 1.x), with every Roborun limit, Stop and record
+  of a policy run. Credentials stay in Dream Labs' own files and variables, and Roborun never reads the key. The consent text
+  lists what goes to Dream Labs, and Dream Labs' client-side recorder stays off unless `--option record=true`. The base model
+  runs only on arms whose joint convention was checked against Dream Labs' YAM configuration (the YAM today). dream-1-beta
+  also gets each arm's tool pose, computed by Roborun in the tool frame of Dream Labs' own YAM kinematics (Apache-2.0,
   `policy/dreamlabs_yam.py`), and the consent names it. Requests are paced with `sync_above_ms` 3000 (an option), so a
   real round trip of about 0.6-1.0 s keeps the arms moving instead of stopping after every chunk.
   `examples/dreamlabs_policy.py`.
-- `roborun dreamlabs export | upload | finetune | status` (`pip install 'roborun-sdk[dreamlabs-data]'`): your episodes in
-  the dataset format DreamLabs accepts, checked with DreamLabs' own offline validator and with every video face-blurred.
-  Each is uploaded to your own DreamLabs account only when you ask and confirm, can be fine-tuned there, and the
+- `roborun dream export | upload | finetune | status` (`pip install 'roborun-sdk[dream-data]'`): your episodes in
+  the dataset format Dream Labs accepts, checked with Dream Labs' own offline validator and with every video face-blurred.
+  Each is uploaded to your own Dream Labs account only when you ask and confirm, can be fine-tuned there, and the
   fine-tuned model then runs through Roborun.
 - Visio stereo cameras (General Intelligence Labs) are a camera source: `roborun_sdk.visio_camera:VisioCamera` reads a
   Visio device over USB serial, over its USB network link (`tcp://HOST:50001`) or from an MCAP recording, and serves the
@@ -189,7 +199,7 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   and a task names its camera. The field is sent only when you give it, so a request without it is the same as before;
   a robot whose runtime predates it refuses the field.
 - `Robot.start` and `Robot.run` also take optional `provider=`, `model=`, `options=`, `consent=`, and `seconds=` to run a
-  local or remote policy (such as `provider='dreamlabs'`) through the same `Robot` interface and `Task` shape; leaving
+  local or remote policy (such as `provider='dream'`) through the same `Robot` interface and `Task` shape; leaving
   `provider=None` (or passing `provider='roborun'`) calls `POST /v1/tasks` as before.
 - `Robot.start` and `Robot.run` take `marks=`: boxes `[x0, y0, x1, y1]` in the pixels of `frame('top')` for the object to
   pick (`target`) and where it goes (`place`). Use them when look-alikes stand together: the robot takes the marked object

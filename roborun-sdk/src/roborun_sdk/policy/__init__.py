@@ -105,3 +105,10 @@ class PolicyRun:
 def start(provider, **kw):
     """policy.run's arguments; returns a PolicyRun at once."""
     return PolicyRun(_runner(provider, **kw))
+
+# Retain the original Python import path for programs using the provider.
+# This adapter is standard-library-only. Its optional dependencies remain lazy.
+from . import dream_client
+import sys as _sys
+_sys.modules[__name__ + "." + dream_client.NAMESPACE] = dream_client
+globals()[dream_client.NAMESPACE] = dream_client

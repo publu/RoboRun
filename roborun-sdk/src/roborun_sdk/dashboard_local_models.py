@@ -65,9 +65,9 @@ class LocalModels:
         self.expires = 0
         self.servers = None
 
-    def read(self):
+    def read(self, *, force=False):
         with self.lock:
-            if self.servers is None or time.monotonic() >= self.expires:
+            if force or self.servers is None or time.monotonic() >= self.expires:
                 with ThreadPoolExecutor(max_workers=len(_PORTS)) as pool:
                     self.servers = list(pool.map(_probe, _PORTS))
                 self.expires = time.monotonic() + 1

@@ -106,11 +106,12 @@ def entries():
 
 def revoke(what):
     """Forget 'provider' (every model) or 'provider:model'. Returns the keys removed."""
+    from .dream_client import NAMESPACE
     data = _load()
-    if ':' in what:
-        gone = [k for k in data if k == what]
-    else:
-        gone = [k for k in data if k.split(':', 1)[0] == what]
+    name, sep, model = what.partition(':')
+    aliases = {'dream', NAMESPACE} if name in ('dream', NAMESPACE) else {name}
+    gone = [k for k in data if k.partition(':')[0] in aliases
+            and (not sep or k.partition(':')[2] == model)]
     for k in gone:
         data.pop(k)
     if gone:

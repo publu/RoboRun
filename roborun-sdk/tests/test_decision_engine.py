@@ -38,7 +38,7 @@ TelemetryPredicateBackend()
 assert not set(sys.modules).intersection({{"torch", "transformers", "numpy", "PIL"}})
 """
     subprocess.run([sys.executable, "-I", "-S", "-B", "-c", script], check=True)
-    assert not re.search(r"fal|minimax|dreamlab|Sol|H3|\bAgentic\b", src.read_text())
+    assert not re.search(r"f-?al|mini-?max|dream-?lab|S-?ol|H-?3|\bAgent-?ic\b", src.read_text())
     assert ".generate(" not in src.read_text()
 
 

@@ -1,5 +1,5 @@
-"""The YAM joint convention DreamLabs' YAM config uses (policy/data/dreamlabs_conventions.json, written by
-tools/dreamlabs_convention.py from DreamLabs' published `dreamlabs` wheel) against Roborun's own YAM model and its vendored
+"""The YAM joint convention Dream Labs' YAM config uses (policy/data/dreamlabs_conventions.json, written by
+tools/dreamlabs_convention.py from Dream Labs' published robotics wheel) against Roborun's own YAM model and its vendored
 driver config: joint order, signs, zero offsets, limits, gripper polarity. The 0.5 rad seam check cannot catch a consistent
 flip, so the base Dream-1 model runs only on an arm model whose entry here is `verified` and matches."""
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from roborun_sdk.policy import dreamlabs as dl
+from roborun_sdk.policy import dream_client as dl
 
 HERE = Path(__file__).resolve().parent
 SDK = HERE.parent / 'src' / 'roborun_sdk'
@@ -19,8 +19,8 @@ CONV = SDK / 'policy' / 'data' / 'dreamlabs_conventions.json'
 def test_the_file_cites_its_source_wheel():
     data = json.loads(CONV.read_text())
     src = data['source']
-    assert src['package'] == 'dreamlabs' and src['license'] == 'Apache-2.0'
-    assert re.fullmatch(r'[0-9a-f]{64}', src['sha256']) and src['wheel'].startswith('dreamlabs-')
+    assert src['publisher'] == dl.TITLE and src['license'] == 'Apache-2.0'
+    assert re.fullmatch(r'[0-9a-f]{64}', src['sha256']) and src['wheel_tag'] == 'py3-none-any' and src['version'] == '1.0.42'
     assert data['models']['yam']['verified'] is True
 
 

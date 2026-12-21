@@ -22,12 +22,12 @@ Because the Roborun API handles physical motion planning in a single high-level 
 | Setup | Benchmark | Success Rate | API Calls / Tasks per Ep | Wall Time | VLM Token Cost / Ep\* |
 | --- | --- | ---: | ---: | ---: | ---: |
 | **GPT-6 Astra (high)** direct† | LIBERO-10 | 44% (44/100) | 49.4 pose tool calls | — | **$7.09** ($16.11 / pass) |
-| **GPT-6.1 Sol (high)** direct† | LIBERO-10 | 33% (33/100) | 53.8 pose tool calls | — | **$1.64** ($4.97 / pass) |
-| **GPT-6.1 Sol (low)** direct† | LIBERO-10 | 24% (24/100) | 51.6 pose tool calls | — | **$1.02** ($4.25 / pass) |
+| **GPT-6.1 (legacy, high)** direct† | LIBERO-10 | 33% (33/100) | 53.8 pose tool calls | — | **$1.64** ($4.97 / pass) |
+| **GPT-6.1 (legacy, low)** direct† | LIBERO-10 | 24% (24/100) | 51.6 pose tool calls | — | **$1.02** ($4.25 / pass) |
 | **GPT-6 Luna (all efforts)** direct† | LIBERO-10 | **0%** (0/300) | 8.5–74.0 pose tool calls | — | $0.003–$0.29 (no passes) |
 | **`gpt-6-luna` + Roborun API** | LIBERO-Object | **90%** (9/10) | **1.3 `POST /v1/tasks` calls** | ~2.1 min | **$0.013** |
-| **`gpt-6.2-sol` (low) + Roborun API** | LIBERO-Object | **100%** (10/10) | **1.0 `POST /v1/tasks` call** | ~1.8 min | **$0.194** |
-| **`gpt-6.1-sol` (high) + Roborun API** | LIBERO-Object (5 layouts × 10) | **88%** ≤600 steps (44/50; **98%** any step) | **1.6 `POST /v1/tasks` calls** | ~2.4 min | **$0.187** |
+| **GPT-6.2 (legacy, low) + Roborun API** | LIBERO-Object | **100%** (10/10) | **1.0 `POST /v1/tasks` call** | ~1.8 min | **$0.194** |
+| **GPT-6.1 (legacy, high) + Roborun API** | LIBERO-Object (5 layouts × 10) | **88%** ≤600 steps (44/50; **98%** any step) | **1.6 `POST /v1/tasks` calls** | ~2.4 min | **$0.187** |
 
 *\*VLM token cost per episode measured from logged input/cached/output tokens at published API rates, plus the Roborun task calls shown (`POST /v1/tasks`).*  
 *†Direct-VLM baselines from Espinola, Zhang & Xiang, [arXiv:2610.30051](https://arxiv.org/abs/2610.30051) (Oct 2026), evaluating frontier models issuing closed-loop end-effector pose commands on LIBERO-10 without pretrained manipulation skills.*

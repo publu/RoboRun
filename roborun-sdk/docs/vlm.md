@@ -182,7 +182,7 @@ returns local events including potentially sensitive model echoes. Inspect `agen
 rows as DAgger state/action examples using before.telemetry and executed,
 checking after for evidence. These in-memory labels carry no training,
 upload or execution permission. For station episodes, continuous telemetry,
-trajectory review and dataset export use the [existing workflow](agentic-workflow.md).
+trajectory review and dataset export use the [existing workflow](review-workflow.md).
 
 This runs beside the hosted site. Existing compatible local profiles retain
 their normal viewer and controls. A Python port alone does not register a

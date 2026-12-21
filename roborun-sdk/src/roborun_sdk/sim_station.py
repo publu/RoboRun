@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import io
 import math
@@ -16,7 +17,7 @@ import mujoco as mj
 import numpy as np
 from PIL import Image
 from roborun_station.simulation import serve
-from roborun_sdk.dashboard_agent import compatible_models
+from roborun_sdk.dashboard_agent import CAMERA_STALE_AFTER_S, compatible_models
 from roborun_sdk.vlm import _validate
 
 ARM = dict(
@@ -77,6 +78,8 @@ def rover(args):
 
 
 class World:
+    camera_stale_after_s = CAMERA_STALE_AFTER_S
+
     def __init__(
         self,
         args,
@@ -111,11 +114,17 @@ class World:
         self.pending = None
         self.epoch = 0
         self.records = {}
-        self.m = m = (
-            mj.MjModel.from_xml_path(str(Path(__file__).with_name("sim_arm.xml")))
-            if self.arm
-            else rover(args)
-        )
+        if self.arm:
+            xml = Path(__file__).with_name("sim_arm.xml").read_bytes()
+            self.m = m = mj.MjModel.from_xml_string(xml.decode("utf-8"))
+        else:
+            self.m = m = rover(args)
+        # Calibration belongs to a specific scene and camera. Changing the
+        # stock XML requires a new review before extending the fit to it.
+        self._fit_camera = None
+        if (self.arm and self.profile == "mujoco_arm" and hashlib.sha256(xml).hexdigest()
+                == "f0743c4f97da5f3d043ef33a5552c8b39ef16319bbe09f0a88b494bcb96aece8"):
+            self._fit_camera = self._front_geometry()
         self.d = d = mj.MjData(m)
         if self.arm:
             # The polar arm's unnamed carriage is the body moved by the reach slide.
@@ -159,6 +168,17 @@ class World:
         self.last_capture_ns = {}
         self.record_camera = self.names[0]
         self.frame(self.names[0])
+
+    def _front_geometry(self):
+        index = self.m.cam("front").id
+        fields = ("pos", "quat", "fovy", "mode", "bodyid", "targetbodyid",
+                  "projection", "intrinsic", "sensorsize", "resolution")
+        return tuple(getattr(self.m, "cam_" + field)[index].tobytes()
+                     for field in fields if hasattr(self.m, "cam_" + field))
+
+    @property
+    def stock_arm_view(self):
+        return self._fit_camera is not None and self._fit_camera == self._front_geometry()
 
     def frame(self, name, renderer=None):
         if renderer is None:
@@ -235,12 +255,16 @@ class World:
                     ]
                 )
             if path == "/v1/capabilities":
+                agent = getattr(self, "review_agent", None)
+                models, tag = agent.catalog.summary() if agent else (compatible_models(self), None)
                 return dict(
                     plans=True,
                     body_move=not self.arm,
                     tools=self.tools,
                     cameras=self.names,
-                    compatible_models=compatible_models(self),
+                    camera_stale_after_s=self.camera_stale_after_s,
+                    compatible_models=models,
+                    catalog_etag=tag,
                 )
             if path == "/v1/stop/status":
                 return dict(
@@ -290,6 +314,7 @@ class World:
                     moving=self.running(),
                     ready=not self.running(),
                     stop_epoch=self.epoch,
+                    camera_stale_after_s=self.camera_stale_after_s,
                     cameras={n: dict(state="streaming", age_s=(
                         (time.monotonic_ns() - self.last_capture_ns[n]) / 1e9
                         if n in self.last_capture_ns else None)) for n in self.names},

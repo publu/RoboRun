@@ -339,7 +339,7 @@ class Robot:
                     consent: Optional[bool] = None, seconds: Optional[float] = None,
                     max_tool_speed: Optional[float] = None, wait_ready: Optional[float] = None,
                     dataset: bool = True, **runner_kw: Any) -> 'Robot':
-        """A Robot handle bound to a policy provider (e.g. 'dreamlabs', 'hold', 'my_policy.py:Class', or a Provider).
+        """A Robot handle bound to a policy provider (e.g. 'dream', 'hold', 'my_policy.py:Class', or a Provider).
 
         start() and run() on the returned handle drive that policy with the same Task return shape, Stop, limits,
         recordings and datasets as the hosted API. Switch back to the hosted API by calling Robot() or passing
@@ -409,7 +409,7 @@ class Robot:
         """Check whether a policy provider fits this robot (reads local station & cameras; sends nothing to the network)."""
         effective = self._resolve_provider(provider)
         if effective is None:
-            raise RobotError(400, 'invalid', 'name a policy provider, e.g. check_policy("dreamlabs")')
+            raise RobotError(400, 'invalid', 'name a policy provider, e.g. check_policy("dream")')
         if self._policy() is None:
             raise RobotError(400, 'invalid', 'policy runs require a local robot on this computer (127.0.0.1 / localhost)')
         from . import policy
@@ -787,11 +787,13 @@ class Robot:
                     except ValueError:
                         raise RobotError(200, 'not_json', 'Invalid telemetry sample') from None
 
-    def plan(self, prompt: str, provider: str = 'sol', consent: bool = False,
+    def plan(self, prompt: str, provider: str | None = None, consent: bool = False,
              execute: bool = False, **params: Any) -> Dict[str, Any]:
         """Preview a plan. Paid providers require consent. Only direct plans support immediate execution."""
-        return self.call('POST', '/v1/plans', dict(prompt=prompt, provider=provider, consent=consent,
-                                                   execute=execute, **params))
+        body = dict(prompt=prompt, consent=consent, execute=execute, **params)
+        if provider is not None:
+            body["provider"] = provider
+        return self.call('POST', '/v1/plans', body)
 
     def execute_plan(self, plan_id: str, **params: Any) -> Dict[str, Any]:
         """Approve a reviewed, unexpired plan once from the same client."""
@@ -887,7 +889,7 @@ class Robot:
         """Start a task and return at once (status running). mode='preview' plans the motion (or runs a policy in shadow
         mode); nothing moves. camera: the camera the motion is generated from: 'top' (the overhead, the default) or a wrist
         camera ('left', 'right'), which plans its own arm. marks: boxes in frame('top') for the object to pick (target) and
-        where it goes (place). provider: run a local or remote policy instead of the hosted API (e.g. 'dreamlabs', 'hold',
+        where it goes (place). provider: run a local or remote policy instead of the hosted API (e.g. 'dream', 'hold',
         'my_policy.py:Class', or a Provider); switch back by leaving provider=None (or passing 'roborun'). Raises RobotError
         code 'busy' (retryable) while another task runs."""
         effective = self._resolve_provider(provider)

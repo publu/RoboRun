@@ -14,7 +14,7 @@ import uuid
 
 from .t701_diagnostics import diagnose, RECOVERY
 from .t701_links import envelope, landmarks, load_model
-from .dashboard_agent import schema, validate
+from .dashboard_agent import CAMERA_STALE_AFTER_S, schema, validate
 
 WORKSPACE = ((-.05, .62), (-.55, .55), (-.05, .85))
 REVIEW_ONLY = "Review only. Motion requires commissioned controls and on-site approval."
@@ -37,7 +37,7 @@ def read_station(resource):
         conn.close()
 
 
-WORKSPACE_MAX_AGE_S = .5
+WORKSPACE_MAX_AGE_S = CAMERA_STALE_AFTER_S
 
 
 def camera_health(sample):
@@ -172,6 +172,7 @@ def gate(status, cameras, *, commissioned=False):
 
 
 class Station:
+    camera_stale_after_s = WORKSPACE_MAX_AGE_S
     profile = "t701_ht"
     kind = "arm"
     flags = dict(simulated=False, physical_accuracy_eligible=False)
@@ -325,6 +326,7 @@ class Station:
                         telemetry["workspace_bounds_m"] = boxes
                         telemetry["workspace_source"] = "urdf_and_planner"
         return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance, **review,
+                    camera_stale_after_s=self.camera_stale_after_s,
                     readiness_reason=readiness_reason(s),
                     moving=s["moving"], motion_gate=self.motion_gate, agent_review=True,
                     telemetry=telemetry, **self.flags)

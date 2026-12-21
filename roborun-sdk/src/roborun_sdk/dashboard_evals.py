@@ -1,5 +1,6 @@
 """Read local evidence only. Scores belong to a run and its particular holdout."""
 from collections import defaultdict
+import hashlib
 import json
 import math
 import statistics
@@ -34,7 +35,7 @@ def _read(path):
     try:
         data = json.loads(path.read_text())
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
 
 
@@ -42,7 +43,7 @@ def _number(x):
     return type(x) in (float, int) and x >= 0 and math.isfinite(x)
 
 
-def _policies(folder, run, provenance):
+def _policies(folder, run, provenance, *, export=None):
     train = _read(folder / "train.json")
     evaluation = _read(folder / "eval.json")
 
@@ -50,7 +51,8 @@ def _policies(folder, run, provenance):
         return (record.get("simulated") is run["simulated"]
                 and record.get("physical_accuracy_eligible") is run["physical_accuracy_eligible"])
 
-    export = _read(folder / "export.json")
+    if export is None:
+        export = _read(folder / "export.json")
     if (not matches(export) or export.get("digest") != train.get("dataset_digest")
             or not matches(train) or not all(train.get(k) for k in ("parent", "recipe", "digest", "dataset_digest"))
             or run.get("state") != "done" or run.get("approval") is not True or not run.get("parent_id")):
@@ -72,6 +74,58 @@ def _policies(folder, run, provenance):
     return [dict(**common, id=train["parent"], name=train["parent"], mse=base,
                  ratio_vs_baseline=1 if base else None, status="active" if run["simulated"] and train["parent"] == "hold-v1" else "candidate",
                  trained_at=None), candidate]
+
+
+def catalog_policies(root, profile, simulated):
+    """Only approved, completed corrections with matching provenance can count."""
+    from .training import RECIPE
+
+    policies = []
+    eligible = 0
+    for path in root.glob("*/run.json"):
+        r = _read(path)
+        if (path.is_symlink() or path.parent.is_symlink()
+                or r.get("profile") != profile or r.get("id") != path.parent.name
+                or r.get("simulated") is not simulated or r.get("measurement_source") == "fixture"
+                or type(r.get("physical_accuracy_eligible")) is not bool
+                or (simulated and r["physical_accuracy_eligible"])
+                or r.get("approval") is not True or r.get("state") != "done"
+                or not isinstance(r.get("parent_id"), str) or not r["parent_id"]
+                or r["id"] == r["parent_id"]):
+            continue
+        source = dict(source="simulated" if simulated else "physical",
+                      physical_accuracy_eligible=r["physical_accuracy_eligible"])
+        try:
+            export = _read(path.parent / "export.json")
+            exported = (export.get("simulated") is simulated
+                        and export.get("physical_accuracy_eligible") is r["physical_accuracy_eligible"]
+                        and type(export.get("frames")) is int and export["frames"] > 0
+                        and isinstance(export.get("digest"), str) and bool(export["digest"]))
+            # Count a completed, recorded correction or a matching export receipt.
+            # A bare History row does not establish the existence of training data.
+            replay = path.parent / "replay.json"
+            if exported or (r.get("task_id") and r.get("proposal") and r.get("measured")
+                            and not replay.is_symlink() and replay.is_file() and replay.stat().st_size):
+                eligible += 1
+            linked = _policies(path.parent, r, source, export=export)
+            if not linked:
+                continue
+            # The simulator's residual checkpoint lives beside the receipts.
+            # A deleted or replaced file must not advertise a usable artifact.
+            if simulated and linked[-1]["name"] == RECIPE:
+                weights = path.parent / "weights.json"
+                if weights.is_symlink() or not weights.is_file():
+                    continue
+                digest = hashlib.sha256()
+                with weights.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(65536), b""):
+                        digest.update(chunk)
+                if digest.hexdigest() != linked[-1]["id"]:
+                    continue
+            policies.extend(linked)
+        except (OSError, OverflowError, TypeError, ValueError):
+            continue
+    return policies, eligible
 
 
 def leaderboard(root, profile):

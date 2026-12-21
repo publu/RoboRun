@@ -1,15 +1,15 @@
-"""The YAM arm's tool pose as DreamLabs' Dream-1 reads it: `state.<side>_eef_xyz` and `state.<side>_eef_rot6`.
+"""The YAM arm's tool pose as Dream Labs' Dream-1 reads it: `state.<side>_eef_xyz` and `state.<side>_eef_rot6`.
 
 dream-1-beta reads, besides each arm's joints and gripper, the tool point of each arm in that arm's own base frame:
 `eef_xyz` in metres and `eef_rot6`, the first two columns of the tool's rotation matrix (column 0, then column 1). The
-frame must be the one DreamLabs' own IK uses, or the model sees poses in another frame. So the chain below is the joint
-origins and axes of the `assets/yam.urdf` of DreamLabs' IK module, copied exactly as written there, and the tool point is
+frame must be the one Dream Labs' own IK uses, or the model sees poses in another frame. So the chain below is the joint
+origins and axes of the `assets/yam.urdf` of Dream Labs' IK module, copied exactly as written there, and the tool point is
 that module's `TCP_OFFSET_M` (0.1347 m) along link_6's z axis, with link_6's axes.
 
-Source: the `dreamlabs` 1.0.42 wheel on PyPI, Copyright 2026 Dream Labs, Apache License 2.0 (policy/data/
-dreamlabs.LICENSE, and THIRD_PARTY_NOTICES.md); DreamLabs' NOTICE says its YAM description is derived from i2rt's (MIT
+Source: the `dream` 1.0.42 wheel on PyPI, Copyright 2026 Dream Labs, Apache License 2.0 (policy/data/
+dream_client.LICENSE, and THIRD_PARTY_NOTICES.md); Dream Labs' NOTICE says its YAM description is derived from i2rt's (MIT
 License, Copyright (c) I2RT Robotics). At the zero pose it gives xyz (0.245, 0, 0.164) and rot6 (0, 1, 0, 0, 0, 1), the
-values DreamLabs' client computes with its own IK (tests/test_dreamlabs_yam.py pins these and other poses).
+values Dream Labs' client computes with its own IK (tests/test_dreamlabs_yam.py pins these and other poses).
 
 Standard library only.
 """
@@ -26,7 +26,7 @@ CHAIN = (
     ((-0.0739968, -0.0395003, 2.44738e-05), (-1.5708, 1.5708, 0.0)),
     ((-4.0742e-16, 0.0353, 0.0395), (-1.5708, 3.81639e-16, 4.68582e-15)),
 )
-TCP_OFFSET_M = 0.1347          # DreamLabs' TCP_OFFSET_M: the tool point along link_6 z
+TCP_OFFSET_M = 0.1347          # Dream Labs' TCP_OFFSET_M: the tool point along link_6 z
 
 
 def _rpy(r, p, y):
@@ -50,7 +50,7 @@ _FIXED = tuple((xyz, _rpy(*rpy)) for xyz, rpy in CHAIN)
 
 
 def tool_pose(q):
-    """(xyz, R) of the tool point in the arm's base frame for the six joint angles q (radians, DreamLabs' YAM convention,
+    """(xyz, R) of the tool point in the arm's base frame for the six joint angles q (radians, Dream Labs' YAM convention,
     which is Roborun's: policy/data/dreamlabs_conventions.json)."""
     q = [float(v) for v in q]
     if len(q) != len(CHAIN):

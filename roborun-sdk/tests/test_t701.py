@@ -31,7 +31,10 @@ class T701(unittest.TestCase):
     def test_plans(self):
         self.response({'plan': {'id': 'p'}})
         self.assertEqual(self.robot.plan('inspect')['plan']['id'], 'p')
-        self.sent('plans', dict(prompt='inspect', provider='sol', consent=False, execute=False))
+        self.sent('plans', dict(prompt='inspect', consent=False, execute=False))
+        self.response({'plan': {'id': 'q'}})
+        self.robot.plan('inspect', provider='custom')
+        self.sent('plans', dict(prompt='inspect', provider='custom', consent=False, execute=False))
         self.response({})
         self.robot.execute_plan('p')
         self.sent('plans/p/execute', {'approve': True})

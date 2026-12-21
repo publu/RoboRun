@@ -1,28 +1,28 @@
-"""`roborun dreamlabs ...`: your Roborun episodes in the dataset format DreamLabs accepts, and (only when you ask) uploaded to
-your own DreamLabs account to fine-tune a model you then run through Roborun.
+"""`roborun dream ...`: your Roborun episodes in the dataset format Dream Labs accepts, and (only when you ask) uploaded to
+your own Dream Labs account to fine-tune a model you then run through Roborun.
 
-    roborun dreamlabs export [--episodes all|last:N|<task ids or episode numbers>] [--out DIR] [--dataset ROOT]
-    roborun dreamlabs upload DIR --name NAME [--yes]
-    roborun dreamlabs finetune --dataset ds_... --suffix NAME [--steps N] [--lr LR] [--use-eef] [--yes]
-    roborun dreamlabs status [JOB_OR_DATASET_ID]
-    roborun dreamlabs models [--sync] [--json]
-    roborun dreamlabs datasets [--json]
+    roborun dream export [--episodes all|last:N|<task ids or episode numbers>] [--out DIR] [--dataset ROOT]
+    roborun dream upload DIR --name NAME [--yes]
+    roborun dream finetune --dataset ds_... --suffix NAME [--steps N] [--lr LR] [--use-eef] [--yes]
+    roborun dream status [JOB_OR_DATASET_ID]
+    roborun dream models [--sync] [--json]
+    roborun dream datasets [--json]
 
-export reads this robot's LeRobot dataset and writes, under DIR (default <Roborun home>/dreamlabs/exports/<time>/):
+export reads this robot's LeRobot dataset and writes, under DIR (default <Roborun home>/dream/exports/<time>/):
 
     DIR/dataset/<session>/    one LeRobot v2.1 dataset: `observation.state` and `action` only (the joints in radians, each
                               gripper as an open fraction 0 closed .. 1 open), and every camera video face-blurred
-    DIR/embodiment.json       the embodiment config DreamLabs reads (parts and camera roles), plus the arms it came from
-    DIR/validation.json       what DreamLabs' own offline check (dream.datasets validate_dataset) said
+    DIR/embodiment.json       the embodiment config Dream Labs reads (parts and camera roles), plus the arms it came from
+    DIR/validation.json       what Dream Labs' own offline check (dream.datasets validate_dataset) said
 
 Nothing is sent by export. A video that cannot be blurred is never copied: its episode is left out and listed. upload sends
-DIR/dataset to the DreamLabs data service named by your DreamLabs credentials, after showing what and where and asking
+DIR/dataset to the Dream Labs data service named by your Dream Labs credentials, after showing what and where and asking
 (`--yes` skips the question); finetune queues a job on an uploaded dataset in your account; status shows a job or a dataset,
 and once a fine-tune is ready it remembers which arms it was trained on, so
-`roborun policy run --provider dreamlabs --model dream-1-ft:...` runs it. The uploads and jobs are listed in
-<Roborun home>/dreamlabs-uploads.jsonl (this computer only).
+`roborun policy run --provider dream --model dream-1-ft:...` runs it. The uploads and jobs are listed in
+the upload log under <Roborun home> (this computer only).
 
-Needs pip install 'roborun-sdk[dreamlabs-data]' (DreamLabs' client with its dataset tools, and OpenCV for the blur).
+Needs pip install 'roborun-sdk[dream-data]' (Dream Labs' client with its dataset tools, and OpenCV for the blur).
 """
 from __future__ import annotations
 
@@ -35,12 +35,12 @@ import shutil
 import sys
 from pathlib import Path
 
-from .dreamlabs import DATASET_KEY, VIDEO_ROLE, conventions, known_models, remember_model
+from .dream_client import NAMESPACE, DATASET_KEY, VIDEO_ROLE, conventions, known_models, remember_model
 
-EXTRA = 'dreamlabs-data'
-UPLOADS = 'dreamlabs-uploads.jsonl'
-MIN_SECONDS = 1.6               # DreamLabs trains on 48 rows at 30 fps: a shorter episode trains on nothing
-DEFAULT_DATA = 'data.dreamlabs.ai'
+EXTRA = 'dream-data'
+UPLOADS = f'{NAMESPACE}-uploads.jsonl'
+MIN_SECONDS = 1.6               # Dream Labs trains on 48 rows at 30 fps: a shorter episode trains on nothing
+DEFAULT_DATA = f'data.{NAMESPACE}.ai'
 ROLE_OF_KEY = {v: VIDEO_ROLE[k] for k, v in DATASET_KEY.items()}
 JOINT = re.compile(r'(left|right)_joint(\d+)$')
 
@@ -56,13 +56,13 @@ def _home():
 
 def _log_env():
     if not (os.environ.get('DREAM_LOG') or os.environ.get('DREAM_LOG_DIR')):
-        os.environ['DREAM_LOG_DIR'] = str(_home() / 'dreamlabs-log')
+        os.environ['DREAM_LOG_DIR'] = str(_home() / 'dream-log')
 
 
 def _dream():
     _log_env()
     from .._optional import require
-    return require('dream', 'dreamlabs')
+    return require('dream', 'dream')
 
 
 def _jaw_range(model):
@@ -105,7 +105,7 @@ def _parts(names):
         m = JOINT.fullmatch(name)
         part = f'{m.group(1)}_arm' if m else (name if name in ('left_gripper', 'right_gripper') else None)
         if part is None:
-            raise ExportError(f'the dataset has a state value Roborun cannot map for DreamLabs: {name}')
+            raise ExportError(f'the dataset has a state value Roborun cannot map for Dream Labs: {name}')
         if part not in parts:
             parts[part] = [i, i + 1]
             order.append(part)
@@ -152,10 +152,10 @@ def export(*, episodes='all', out=None, dataset_root=None, robot=None, profile=N
 
 def _export(*, episodes, out, dataset_root, robot, profile, say, made):
     from .._optional import require
-    np = require('numpy', 'dreamlabs-data')         # first: a base install names the dreamlabs-data extra, not [robot]
-    pa = require('pyarrow', 'dreamlabs-data')
-    pq = require('pyarrow.parquet', 'dreamlabs-data')
-    require('cv2', 'dreamlabs-data')
+    np = require('numpy', 'dream-data')         # first: a base install names the dream-data extra, not [robot]
+    pa = require('pyarrow', 'dream-data')
+    pq = require('pyarrow.parquet', 'dream-data')
+    require('cv2', 'dream-data')
     from .. import camera_privacy, dataset as ds
     from .station import arm_models
     config = _robot_config()
@@ -183,7 +183,7 @@ def _export(*, episodes, out, dataset_root, robot, profile, say, made):
     if not picked:
         raise ExportError('no episode to export')
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S')
-    out = Path(out).expanduser() if out else _home() / 'dreamlabs' / 'exports' / stamp
+    out = Path(out).expanduser() if out else _home() / 'dream' / 'exports' / stamp
     session = out / 'dataset' / _session_name(robot)
     if out.exists() and any(out.iterdir()):
         raise ExportError(f'{out} is not empty; name another --out')
@@ -300,7 +300,7 @@ def _export(*, episodes, out, dataset_root, robot, profile, say, made):
     say(f'exported {n} episode{"s" if n != 1 else ""} ({total} frames at {fps:g} fps) to {out}'
         + (f'; left out {len(withheld)}: ' + '; '.join(f"episode {w['episode']} ({w['why']})" for w in withheld)
            if withheld else ''))
-    say(('DreamLabs\' check: ok' if report['ok'] else f"DreamLabs' check: not ok: {report['error']}")
+    say(('Dream Labs\' check: ok' if report['ok'] else f"Dream Labs' check: not ok: {report['error']}")
         + ''.join(f'\n  note: {n_}' for n_ in report.get('notes') or ()))
     return dict(out=str(out), dataset=str(out / 'dataset'), episodes=n, frames=total, withheld=withheld, validation=report)
 
@@ -317,7 +317,7 @@ def validate(out):
     except dream.DreamConfigError as exc:
         report = dict(ok=False, error=str(exc))
     report = json.loads(json.dumps(report, default=str))
-    report['client'] = f"dreamlabs-client {getattr(dream, '__version__', '?')}"
+    report['client'] = f"dreamlabs_client {getattr(dream, '__version__', '?')}"
     (out / 'validation.json').write_text(json.dumps(report, indent=1))
     return report
 
@@ -328,7 +328,7 @@ def _size(path):
 
 def data_host():
     url = str(os.environ.get('DREAM_DATA_URL') or '').strip()
-    return url.split('://', 1)[-1].split('/', 1)[0] if url else f'{DEFAULT_DATA}, or the data service your DreamLabs credentials name'
+    return url.split('://', 1)[-1].split('/', 1)[0] if url else f'{DEFAULT_DATA}, or the data service your Dream Labs credentials name'
 
 
 def _log(entry):
@@ -350,29 +350,29 @@ def _embodiment_name(config):
 
 
 def upload(out, name, *, yes=False, ask=None, say=print):
-    """Send an export's dataset to your DreamLabs account (after the question). Returns the dataset as DreamLabs answered."""
+    """Send an export's dataset to your Dream Labs account (after the question). Returns the dataset as Dream Labs answered."""
     out = Path(out).expanduser()
     try:
         side = json.loads((out / 'embodiment.json').read_text())
         report = json.loads((out / 'validation.json').read_text())
     except (OSError, ValueError):
-        raise ExportError(f'{out} is not a Roborun export for DreamLabs (roborun dreamlabs export writes one)') from None
+        raise ExportError(f'{out} is not a Roborun export for Dream Labs (roborun dream export writes one)') from None
     if not report.get('ok'):
-        raise ExportError(f"DreamLabs' check refused this export: {report.get('error')}; nothing was sent")
+        raise ExportError(f"Dream Labs' check refused this export: {report.get('error')}; nothing was sent")
     if not re.fullmatch(r'[a-z0-9-]{1,64}', name or ''):
         raise ExportError("--name uses a-z, 0-9 and '-' only, 1 to 64 characters, e.g. towels-v1")
     data = out / 'dataset'
     config = side['embodiment_config']
     own = side.get('roborun') or {}
     eps = report.get('episodes') or len(own.get('episodes') or [])
-    say(f'This sends {data} to DreamLabs ({data_host()}), into your DreamLabs account, as dataset {name!r}:')
+    say(f'This sends {data} to Dream Labs ({data_host()}), into your Dream Labs account, as dataset {name!r}:')
     say(f'  {eps} episodes, {_size(data) / 1e6:.1f} MB, cameras {", ".join(sorted(config.get("video") or {})) or "none"} '
         f'(videos face-blurred), joints and grippers of the {" and ".join((own.get("arms") or {}).keys())} arm(s), prompts.')
-    say('  Your DreamLabs key is sent as DreamLabs\' client sends it. Nothing else of this computer is sent.')
+    say('  Your Dream Labs key is sent as Dream Labs\' client sends it. Nothing else of this computer is sent.')
     if not yes:
         if ask is None:
             raise ExportError('upload needs your yes: run it in a terminal, or add --yes; nothing was sent')
-        if str(ask('Upload this to your DreamLabs account? [y/N] ') or '').strip().lower() not in ('y', 'yes'):
+        if str(ask('Upload this to your Dream Labs account? [y/N] ') or '').strip().lower() not in ('y', 'yes'):
             raise ExportError('not agreed: nothing was sent')
     dream = _dream()
     client = dream.DreamClient()
@@ -387,7 +387,7 @@ def upload(out, name, *, yes=False, ask=None, say=print):
         pass
     _log(dict(kind='upload', dataset_id=got.id, dataset_name=got.name, embodiment=emb.name, status=got.status,
               episodes=got.episodes, export=str(out), embodiment_config=config, roborun=own))
-    say(f'uploaded: {got.id} ({got.name}), {got.status}. Check it with: roborun dreamlabs status {got.id}')
+    say(f'uploaded: {got.id} ({got.name}), {got.status}. Check it with: roborun dream status {got.id}')
     return got
 
 
@@ -405,7 +405,7 @@ class _warnings_to:
     def __exit__(self, *exc):
         self._cm.__exit__(*exc)
         for w in self.seen:
-            self.say(f'DreamLabs: {w.message}')
+            self.say(f'Dream Labs: {w.message}')
         return False
 
 
@@ -418,7 +418,7 @@ def _upload_entry(dataset):
 
 def finetune(dataset, suffix, *, steps=None, learning_rate=None, use_eef=None, lr_schedule=None, resume_from=None,
              base_share=None, yes=False, ask=None, say=print):
-    """Queue a fine-tuning job in your DreamLabs account on an uploaded dataset (by id or name)."""
+    """Queue a fine-tuning job in your Dream Labs account on an uploaded dataset (by id or name)."""
     entry = _upload_entry(dataset)
     dream = _dream()
     client = dream.DreamClient()
@@ -434,8 +434,8 @@ def finetune(dataset, suffix, *, steps=None, learning_rate=None, use_eef=None, l
         extras.append('use_eef=true')
     if resume_from:
         extras.append(f'resume_from={resume_from}')
-    say(f'This asks DreamLabs to fine-tune Dream-1 on {name} in your DreamLabs account'
-        + (f' ({", ".join(extras)})' if extras else '') + '. DreamLabs\' own terms apply to it.')
+    say(f'This asks Dream Labs to fine-tune Dream-1 on {name} in your Dream Labs account'
+        + (f' ({", ".join(extras)})' if extras else '') + '. Dream Labs\' own terms apply to it.')
     if not yes:
         if ask is None:
             raise ExportError('finetune needs your yes: run it in a terminal, or add --yes; nothing was sent')
@@ -449,7 +449,7 @@ def finetune(dataset, suffix, *, steps=None, learning_rate=None, use_eef=None, l
     job = client.finetune(name, suffix, **kw)
     _log(dict(kind='finetune', job_id=job.get('id'), dataset_name=name, status=job.get('status'),
               embodiment_config=(entry or {}).get('embodiment_config'), roborun=(entry or {}).get('roborun')))
-    say(f"queued: {job.get('id')} ({job.get('status')}). Check it with: roborun dreamlabs status {job.get('id')}")
+    say(f"queued: {job.get('id')} ({job.get('status')}). Check it with: roborun dream status {job.get('id')}")
     return job
 
 
@@ -464,8 +464,8 @@ def _as_dict(item):
 
 
 def models(*, sync=False, as_json=False, say=print):
-    """List the models available in your DreamLabs account. With sync=True, save any fine-tune's embodiment config
-    locally so `roborun policy run --provider dreamlabs --model dream-1-ft:...` runs it without needing embodiment.json."""
+    """List the models available in your Dream Labs account. With sync=True, save any fine-tune's embodiment config
+    locally so `roborun policy run --provider dream --model dream-1-ft:...` runs it without needing embodiment.json."""
     dream = _dream()
     client = dream.DreamClient()
     rows = [_as_dict(m) for m in (client.get_models() or ())]
@@ -487,14 +487,14 @@ def models(*, sync=False, as_json=False, say=print):
             if not isinstance(cfg, dict):
                 cfg = embs.get(row.get('embodiment'))
             if isinstance(cfg, dict):
-                remember_model(mid, dict(embodiment_config=cfg, synced_from='dreamlabs',
+                remember_model(mid, dict(embodiment_config=cfg, synced_from='dream',
                                          embodiment=row.get('embodiment')))
                 synced.append(mid)
     if as_json:
         say(json.dumps(dict(models=rows, synced=synced) if sync else rows, indent=1, default=str))
         return rows
     if not rows:
-        say('no models returned by DreamLabs')
+        say('no models returned by Dream Labs')
         return rows
     for row in rows:
         mid = row.get('id') or '?'
@@ -508,7 +508,7 @@ def models(*, sync=False, as_json=False, say=print):
 
 
 def datasets(*, as_json=False, say=print):
-    """List the datasets in your DreamLabs account."""
+    """List the datasets in your Dream Labs account."""
     dream = _dream()
     client = dream.DreamClient()
     rows = [_as_dict(d) for d in (client.get_datasets() or ())]
@@ -516,7 +516,7 @@ def datasets(*, as_json=False, say=print):
         say(json.dumps(rows, indent=1, default=str))
         return rows
     if not rows:
-        say('no datasets in your DreamLabs account')
+        say('no datasets in your Dream Labs account')
         return rows
     for row in rows:
         did = row.get('id') or '?'
@@ -528,7 +528,7 @@ def datasets(*, as_json=False, say=print):
 
 
 def status(what=None, *, say=print):
-    """A job (ftj_...) or a dataset (ds_...) as DreamLabs holds it now; with nothing, the local list of uploads and jobs."""
+    """A job (ftj_...) or a dataset (ds_...) as Dream Labs holds it now; with nothing, the local list of uploads and jobs."""
     if not what:
         rows = uploads()
         if not rows:
@@ -552,7 +552,7 @@ def status(what=None, *, say=print):
                 remember_model(model, dict(embodiment_config=entry['embodiment_config'], roborun=entry.get('roborun'),
                                            dataset=job.get('dataset'), job=what))
             if model in known_models():
-                say(f'run it: roborun policy run --provider dreamlabs --model {model} --prompt "..."')
+                say(f'run it: roborun policy run --provider dream --model {model} --prompt "..."')
         return job
     got = client.get_dataset_status(what)
     say(f'{got.id} ({got.name}): {got.status}' + (f', error: {got.error}' if got.error else ''))
@@ -593,7 +593,7 @@ def cmd(a):
         status(a.id)
         return 0
     except MissingExtra as exc:
-        extra = 'dreamlabs' if a.dreamlabs_cmd in ('models', 'datasets', 'status') else EXTRA
+        extra = 'dream' if a.dreamlabs_cmd in ('models', 'datasets', 'status') else EXTRA
         return _fail(exc if f'[{extra}]' in str(exc) or f'[{EXTRA}]' in str(exc) else
                      f"{exc} (this needs pip install 'roborun-sdk[{extra}]')")
     except ExportError as exc:
@@ -601,39 +601,39 @@ def cmd(a):
     except Exception as exc:
         name = type(exc).__name__
         if name.startswith('Dream'):
-            print(f'DreamLabs: {exc}', file=sys.stderr)
+            print(f'Dream Labs: {exc}', file=sys.stderr)
             return 1
         raise
 
 
 def add_parser(sub):
-    p = sub.add_parser('dreamlabs', help='DreamLabs: export episodes, upload/fine-tune, list models and datasets in your '
-                                         'DreamLabs account')
+    p = sub.add_parser('dream', help='Dream Labs: export episodes, upload/fine-tune, list models and datasets in your '
+                                         'Dream Labs account')
     ps = p.add_subparsers(dest='dreamlabs_cmd', metavar='export|upload|finetune|status|models|datasets', required=True)
-    s = ps.add_parser('export', help='write episodes of this robot\'s dataset in the format DreamLabs accepts (sends nothing)')
+    s = ps.add_parser('export', help='write episodes of this robot\'s dataset in the format Dream Labs accepts (sends nothing)')
     s.add_argument('--episodes', default='all', help='all, last:N, or task ids / episode numbers, comma-separated')
-    s.add_argument('--out', help='an empty folder (default: <Roborun home>/dreamlabs/exports/<time>)')
+    s.add_argument('--out', help='an empty folder (default: <Roborun home>/dream/exports/<time>)')
     s.add_argument('--dataset', help='a dataset folder (default: this robot\'s)')
-    s = ps.add_parser('upload', help='send an export to your DreamLabs account (asks first)')
+    s = ps.add_parser('upload', help='send an export to your Dream Labs account (asks first)')
     s.add_argument('dir', help='the export folder')
-    s.add_argument('--name', required=True, help="the dataset's name in your DreamLabs account (a-z, 0-9, -)")
+    s.add_argument('--name', required=True, help="the dataset's name in your Dream Labs account (a-z, 0-9, -)")
     s.add_argument('--yes', action='store_true', help='do not ask')
-    s = ps.add_parser('finetune', help='queue a fine-tuning job in your DreamLabs account on an uploaded dataset')
+    s = ps.add_parser('finetune', help='queue a fine-tuning job in your Dream Labs account on an uploaded dataset')
     s.add_argument('--dataset', required=True, help='ds_... or the dataset\'s name')
     s.add_argument('--suffix', required=True, help="the end of the new model's id (a-z, 0-9, -)")
-    s.add_argument('--steps', type=int, help='training steps (DreamLabs\' default when left out)')
+    s.add_argument('--steps', type=int, help='training steps (Dream Labs\' default when left out)')
     s.add_argument('--lr', type=float, help='learning rate (optional)')
     s.add_argument('--use-eef', action='store_true', help='include end-effector pose features in fine-tuning')
     s.add_argument('--lr-schedule', help='learning-rate schedule name (optional)')
     s.add_argument('--resume-from', help='existing fine-tune model id to resume from (optional)')
     s.add_argument('--base-share', type=float, help='base-data mixing share (optional)')
     s.add_argument('--yes', action='store_true', help='do not ask')
-    s = ps.add_parser('status', help='a job or a dataset as DreamLabs holds it; with nothing, this computer\'s uploads')
+    s = ps.add_parser('status', help='a job or a dataset as Dream Labs holds it; with nothing, this computer\'s uploads')
     s.add_argument('id', nargs='?')
-    s = ps.add_parser('models', help='list models in your DreamLabs account (--sync saves fine-tune embodiments locally)')
+    s = ps.add_parser('models', help='list models in your Dream Labs account (--sync saves fine-tune embodiments locally)')
     s.add_argument('--sync', action='store_true', help='save fine-tune embodiment configs locally so `roborun policy run` can run them')
     s.add_argument('--json', action='store_true')
-    s = ps.add_parser('datasets', help='list uploaded datasets in your DreamLabs account')
+    s = ps.add_parser('datasets', help='list uploaded datasets in your Dream Labs account')
     s.add_argument('--json', action='store_true')
     p.set_defaults(func=cmd)
     for name in ('export', 'upload', 'finetune', 'status', 'models', 'datasets'):

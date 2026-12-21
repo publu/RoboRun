@@ -152,23 +152,23 @@ def test_history_synthesizes_telemetry_when_only_joints_npz_exists(rig):
 
 
 def test_history_works_for_both_dreamlabs_and_real_roborun_runtime_layouts(rig, monkeypatch):
-    """Both DreamLabs policy runs and ordinary Roborun/Manifest runtime tasks (with separate clip_id,
+    """Both Dream Labs policy runs and ordinary Roborun/Manifest runtime tasks (with separate clip_id,
     7-DOF NaN-boundary joints.npz, and gzipped + telemetry-current continuous logs) appear in /v1/history."""
     import gzip
     import threading
     import numpy as np
-    from fake_dreamlabs import FakeDreamLabs
+    from fake_dreamlabs import BASE_MODEL, FakeDreamLabs
 
-    # 1. Run a DreamLabs policy task through the SDK using DreamLabs' real client against local FakeDreamLabs
+    # 1. Run a Dream Labs policy task through the SDK using Dream Labs' real client against local FakeDreamLabs
     rig.station.left.temps = [44.0, 46.0, 58.5, 47.0, 45.0, 43.0, 41.0]
     rig.station.right.temps = [42.0, 44.0, 51.0, 45.0, 43.0, 41.0, 39.0]
     fake_dl = FakeDreamLabs()
     for k, v in fake_dl.env(rig.runtime.parent, 'dl_test_key_not_real_7f3a').items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv('DREAM_LOG_DIR', raising=False)
-    dl_robot = Robot().with_policy('dreamlabs', runtime=rig.runtime)
+    dl_robot = Robot().with_policy('dream', runtime=rig.runtime)
     try:
-        dl_res = run_policy('dreamlabs', prompt='fold the towel with dreamlabs', model='dreamlabs/dream-1-beta',
+        dl_res = run_policy('dream', prompt='fold the towel with dream', model=BASE_MODEL,
                             arms='both', seconds=1.0, consent=True, **rig.kw())
     finally:
         fake_dl.close()
@@ -192,7 +192,7 @@ def test_history_works_for_both_dreamlabs_and_real_roborun_runtime_layouts(rig, 
     }))
     rr_dir = rig.runtime / 'log' / 'video-motion' / clip_id / f'recording-{rr_id}-01'
     rr_dir.mkdir(parents=True, exist_ok=True)
-    # Copy a real JPEG frame from the DreamLabs recording so it's valid JPEG bytes
+    # Copy a real JPEG frame from the Dream Labs recording so it's valid JPEG bytes
     dl_rec = rig.runtime / 'log' / 'video-motion' / dl_res.task_id / f'recording-{dl_res.task_id}-01'
     sample_jpg = history.recording_frame(dl_res.task_id, 'top', 0, rig.runtime)
     assert sample_jpg and sample_jpg.startswith(b'\xff\xd8\xff')
@@ -257,20 +257,20 @@ def test_history_works_for_both_dreamlabs_and_real_roborun_runtime_layouts(rig, 
     base = f'http://127.0.0.1:{proxy.port}/k/{proxy.key}'
     origin = {'Origin': 'https://app.roborun.app'}
     try:
-        # Unfiltered: both DreamLabs and Roborun tasks appear with heating + recordings
+        # Unfiltered: both Dream Labs and Roborun tasks appear with heating + recordings
         code, both = _http_json(f'{base}/v1/history', headers=origin)
         assert code == 200
         by_id = {t['id']: t for t in both['tasks']}
         assert dl_res.task_id in by_id and rr_id in by_id
-        assert by_id[dl_res.task_id]['provider'] == 'dreamlabs'
+        assert by_id[dl_res.task_id]['provider'] == 'dream'
         assert by_id[dl_res.task_id]['heating']['max_temp_c'] == pytest.approx(58.5, abs=0.2)
         assert by_id[dl_res.task_id]['recording']['available'] is True
         assert by_id[rr_id]['provider'] == 'roborun'
         assert by_id[rr_id]['heating']['max_temp_c'] == pytest.approx(45.0, abs=0.2)
         assert by_id[rr_id]['recording']['available'] is True
 
-        # Provider filters separate DreamLabs vs Roborun cleanly
-        _, only_dl = _http_json(f'{base}/v1/history?provider=dreamlabs', headers=origin)
+        # Provider filters separate Dream Labs vs Roborun cleanly
+        _, only_dl = _http_json(f'{base}/v1/history?provider=dream', headers=origin)
         assert [t['id'] for t in only_dl['tasks']] == [dl_res.task_id]
         _, only_rr = _http_json(f'{base}/v1/history?provider=roborun', headers=origin)
         assert [t['id'] for t in only_rr['tasks']] == [rr_id]
@@ -292,6 +292,6 @@ def test_history_works_for_both_dreamlabs_and_real_roborun_runtime_layouts(rig, 
         assert len(recent['samples']) == 1
         assert recent['samples'][0]['arms']['right']['max_temp_c'] == 48.0
         assert len(recent['events']) == 1 and recent['events'][0]['detail'] == 'pick up the box'
-        assert dl_robot.history(provider='dreamlabs')['tasks'][0]['id'] == dl_res.task_id
+        assert dl_robot.history(provider='dream')['tasks'][0]['id'] == dl_res.task_id
     finally:
         proxy.stop()

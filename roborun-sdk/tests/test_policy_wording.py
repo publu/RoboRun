@@ -13,7 +13,7 @@ RUNTIME_TASK_VIEW = Path(os.environ.get('ROBORUN_RUNTIME_TASK_VIEW') or '/nonexi
 
 # a sentence for every pattern of the task view
 SAMPLES = [
-    "dreamlabs: DreamLabs refused the key: invalid_key", "acme refused this robot's key", 'reason invalid_key',
+    "dream: Dream Labs refused the key: invalid_key", "acme refused this robot's key", 'reason invalid_key',
     'this key cannot run a robot', 'read_only_key', 'too many requests for this key', 'the Manifest job limit is reached',
     'signed with a key this robot does not know', 'unknown signing key', 'it did not pass its signature check',
     'the signature does not verify', 'the signed result does not answer this request',
@@ -44,7 +44,7 @@ def test_every_pattern_is_reworded_and_the_words_stay(text):
 
 
 def test_plain_messages_pass_unchanged():
-    for text in ('dreamlabs: DreamLabs refused the request: unknown_checkpoint', 'sway: ValueError: bad rows',
+    for text in ('dream: Dream Labs refused the request: unknown_checkpoint', 'sway: ValueError: bad rows',
                  'no chunk from acme for 8 s; the arms held'):
         assert provider_text(text) == text
 

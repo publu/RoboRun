@@ -17,13 +17,13 @@ EXTRA_FOR = {
     'msgpack': 'link', 'websockets': 'link', 'zstandard': 'link',
     'cryptography': 'crypto',
     'pyarrow': 'dataset', 'av': 'dataset',
-    'dream': 'dreamlabs', 'boto3': 'dreamlabs-data',
+    'dream': 'dream', 'boto3': 'dream-data',
     'numpy': 'robot', 'PIL': 'robot', 'can': 'robot', 'serial': 'robot', 'usb': 'robot', 'libusb_package': 'robot',
     'tyro': 'robot', 'dm_env': 'robot', 'mcap': 'robot', 'mcap_ros2': 'robot', 'crcmod': 'robot', 'pydantic': 'robot',
 }
 
 
-# the extras [robot] contains (the dataset and DreamLabs extras are not in it, so a hint never offers [robot] for them)
+# the extras [robot] contains (the dataset and Dream Labs extras are not in it, so a hint never offers [robot] for them)
 ROBOT_HAS = ('sim', 'cameras', 'link', 'crypto', 'urdf', 'yam', 'damiao', 'robstride', 'feetech', 'dynamixel')
 
 

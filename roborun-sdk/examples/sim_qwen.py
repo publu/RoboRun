@@ -8,8 +8,6 @@ import argparse
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from PIL import Image
-
 MODEL = "Qwen/Qwen3-VL-2B-Instruct"
 
 
@@ -54,7 +52,7 @@ class Chat(BaseHTTPRequestHandler):
                         prefix, data = item["image_url"]["url"].split(",", 1)
                         if prefix != "data:image/jpeg;base64":
                             raise ValueError("inline JPEG only")
-                        image = Image.open(
+                        image = import_module("PIL.Image").open(
                             io.BytesIO(base64.b64decode(data, validate=True))
                         )
                         if image.width * image.height > 1000000:

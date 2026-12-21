@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <meta name="referrer" content="no-referrer"><title>RoboRun · Workspace</title>
-<link rel="stylesheet" href="/ui/dashboard.css?v=0.1.14-6626e39f">
-<script defer src="/ui/local-robot.js?v=0.1.14-65dfd4de"></script><script defer src="/ui/dashboard.js?v=0.1.14-7546faeb"></script>
+<link rel="stylesheet" href="/ui/dashboard.css?v=0.1.15-8044582a">
+<script defer src="/ui/local-robot.js?v=0.1.15-65dfd4de"></script><script defer src="/ui/dashboard.js?v=0.1.15-ea178227"></script>
 </head>
 <body>
 <header class="topbar">
@@ -37,7 +37,8 @@
   <section id="work" hidden>
     <div class="view-label"><i id="feedDot" class="dot"></i><strong id="cameraName"></strong><span id="feed-age"></span></div>
     <span id="frameNote" hidden></span>
-    <div id="tiles" class="wrist-views"></div>
+    <div id="tiles" class="wrist-views" aria-label="Other cameras"></div>
+    <div id="armBand" hidden aria-label="Arm status"></div>
     <div class="bottom-tools tool-row">
       <button id="fit" aria-label="Fill view" class="small-button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></svg><span id="fitLabel">Fill</span></button>
       <label class="small-button camera-menu"><svg viewBox="0 0 24 24"><path d="M3 6h5l2-3h4l2 3h5v14H3z"/><circle cx="12" cy="13" r="4"/></svg>Camera<select id="camera" aria-label="Camera"></select></label>
@@ -149,28 +150,51 @@
 </footer>
 <aside class="planner-panel glass" id="config" hidden>
   <div class="row"><small>Robot model hub</small><button class="close" id="modelClose" aria-label="Close model settings">×</button></div>
-  <div class="model-options">
-<button id="astraModel">GPT-6.3 Astra<span>OpenAI · signed in on this station</span></button>
-<button id="localModel">Qwen3-VL-2B<span>Local · Runs on this computer</span></button>
-<button id="httpModel">Your own endpoint<span>OpenAI- or Anthropic-compatible URL</span></button>
-</div>
-<div class="hub-status"><span id="modelStatus" role="status"></span><button id="editModel" class="text-button">Edit model ID</button></div>
-<p id="codexNote"></p>
-<label class="share" id="modelShare" hidden><input type="checkbox" id="modelConsent" autocomplete="off"><span id="modelSharing"></span></label>
-<div id="hubScroll">
-<form id="settings" hidden><label id="protocolField" hidden>Protocol<select id="protocol"><option value="codex">OpenAI · signed in</option><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
-
-<label id="urlField" hidden>Full inference URL<input id="endpoint" type="url" disabled placeholder="http://127.0.0.1:18080/v1/chat/completions"></label>
-<label>Model ID<input id="name" placeholder="model-id" value="gpt-6.3-astra" required autocomplete="off"></label>
-<p id="verifiedModel" hidden></p>
-<button id="saveModel" class="primary">Save &amp; check</button>
-<p id="httpNote" hidden>Set credentials on the station. Never paste keys here.</p></form>
-
-<section id="localPresets"><small>Local models</small>
-  <div class="row"><button data-port="11434">Ollama</button><button data-port="8000">vLLM</button><button data-port="1234">LM Studio</button></div>
-  <button id="detectModels" class="text-button">Detect running local models</button><div id="detected" role="status"></div>
-</section></div>
+  <div class="model-options" id="quickModels"></div>
+  <div class="hub-status"><span id="modelStatus" role="status"></span><button type="button" id="modelsOpen" class="text-button" aria-haspopup="dialog" aria-controls="models">All compatible models ›</button></div>
+  <p id="codexNote" class="hint"></p>
+  <label class="share" id="modelShare" hidden><input type="checkbox" id="modelConsent" autocomplete="off"><span id="modelSharing"></span></label>
 </aside>
+<dialog id="models" class="wide" aria-labelledby="modelsTitle">
+  <header class="dialog-heading">
+    <div><small>This robot</small><h2 tabindex="-1" id="modelsTitle">Models</h2></div>
+    <button class="stop-button dialog-stop" disabled><span class="stop-square"></span>Stop</button><button class="close" aria-label="Close">×</button>
+  </header>
+  <div class="dialog-message" role="status" hidden></div>
+  <div class="dialog-body">
+    <div class="catalog-controls">
+      <div class="segments" id="catalogTabs" aria-label="Model categories">
+        <button id="plannersTab" data-category="planner">Planners <span></span></button>
+        <button id="localTab" data-category="local">Local <span></span></button>
+        <button id="fastChecksTab" data-category="fast_check">Fast checks <span></span></button>
+        <button id="modelPoliciesTab" data-category="policy">Policies <span></span></button>
+      </div>
+      <button class="text-button" id="rescan" hidden>Rescan</button>
+      <label class="catalog-search"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="modelSearch" placeholder="Search…" aria-label="Search models" autocomplete="off"></label>
+    </div>
+    <p id="catalogContext" class="hint"></p>
+    <p id="catalogStatus" role="status"></p>
+    <div id="catalogRows" role="tabpanel"></div>
+    <details id="incompatible" hidden><summary></summary><p class="hint"></p></details>
+  </div>
+  <div id="modelShade" hidden></div>
+  <aside id="modelDrawer" aria-labelledby="modelDetailTitle" hidden>
+    <button class="close" id="modelDrawerClose" aria-label="Close model details">×</button>
+    <small id="modelDetailKind"></small>
+    <h2 id="modelDetailTitle"></h2>
+    <div id="modelDetail"></div>
+    <form id="settings" autocomplete="off" hidden>
+      <label id="protocolField">Protocol<select id="protocol"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
+      <label id="urlField">Full inference URL<input id="endpoint" type="url" maxlength="512" placeholder="https://…" spellcheck="false" required></label>
+      <label id="modelField">Model ID<input id="name" placeholder="model-id" spellcheck="false" maxlength="160"></label>
+      <label id="keyField">Key environment variable name<input id="keyEnv" placeholder="MODEL_API_KEY" maxlength="96" pattern="[A-Z][A-Z0-9_]{0,95}" autocapitalize="characters" spellcheck="false" aria-describedby="httpNote"></label>
+      <p class="hint" id="httpNote">Set credentials on the station. Never paste keys here.</p>
+      <button id="saveModel" type="submit">Save &amp; check</button>
+    </form>
+    <p id="modelFeedback" role="status"></p>
+    <div id="modelActions"></div>
+  </aside>
+</dialog>
 <dialog id="connect" aria-label="Station">
   <header class="dialog-heading"><div><small>RoboRun · Workspace</small><h2 tabindex="-1">Connect a station</h2></div>
 <button class="stop-button dialog-stop" disabled><span class="stop-square"></span>Stop</button><button class="close" aria-label="Close">×</button></header>
@@ -185,7 +209,7 @@
       <div class="segments" id="startKind" role="group" aria-label="Station to start"><button data-kind="arm">Simulated arm</button><button data-kind="rover">Simulated rover</button><button data-kind="robot">My robot</button></div>
       <ol class="start-steps">
         <li id="stepInstall"><span id="installLabel">Install · Python 3.12</span>
-          <div class="cmd"><code id="cmdInstall" data-sim="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl' mujoco==3.17.0" data-robot="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl"></code><button class="copy">Copy</button></div></li>
+          <div class="cmd"><code id="cmdInstall" data-sim="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_station-0.1.15-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_sdk-0.1.15-py3-none-any.whl' mujoco==3.17.0" data-robot="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_station-0.1.15-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_sdk-0.1.15-py3-none-any.whl"></code><button class="copy">Copy</button></div></li>
         <li id="stepStart"><span id="startLabel">Start the station</span>
           <div class="cmd" id="startBox"><code id="cmdStart"></code><button class="copy">Copy</button></div></li>
       </ol>
@@ -207,14 +231,14 @@
 </section>
 
     <div id="agentDetails">
-    <section id="transport" hidden><small>Live Transport</small><div id="motorRows"></div><span>Motor feedback alone cannot establish motion readiness.</span></section>
+    <section id="transport" hidden><small>Live transport</small><div id="motorRows"></div><span>Motor feedback alone cannot establish motion readiness.</span></section>
 <section id="gate" hidden><small>Geometry, clearance &amp; interlocks</small><strong id="gateTitle">Motion blocked</strong><div id="reasons"></div><div id="geometry"></div>
 <div class="reference">Model geometry cannot establish physical contact or a safe recovery direction.</div>
 </section>
 
     <section><small>Camera health &amp; frame proof</small><div id="cameraHealth"></div><p id="calibration" class="hint"></p><p id="readinessDetail" class="mono"></p><details><summary>Capture details</summary><div id="capture" class="mono"></div></details></section>
     <section id="checks"><details><summary>Encoder checks &amp; 5-step on-site recovery</summary><div id="diagnosis"></div><ol id="recovery"></ol></details></section>
-    <section><small>Available actions</small><div id="tools"></div><p id="sensors"></p></section>
+    <section><small>Available actions</small><div id="tools"></div><details id="stationDescriptions" hidden><summary>Station details</summary><div id="stationCopy" class="mono"></div></details><p id="sensors"></p></section>
     </div>
   </div>
 </dialog>

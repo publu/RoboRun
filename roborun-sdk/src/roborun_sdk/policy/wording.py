@@ -2,7 +2,7 @@
 
 The robot's local API (its task view) turns some phrases in a failed task's error into Roborun's own causes: the Roborun API
 refused this robot's key, the Roborun API is down, a reply failed its signature check... and then tells the user to run
-`roborun login` or `roborun upgrade`. A policy provider's message ("DreamLabs refused the key: invalid_key", "/v1/get_action:
+`roborun login` or `roborun upgrade`. A policy provider's message ("Dream Labs refused the key: invalid_key", "/v1/get_action:
 HTTP 503") must not match them. provider_text() rewords any match. ROBORUN_CAUSES is a copy of the task view's patterns;
 tests/test_policy_wording.py checks the copy against the runtime's when the runtime's source is beside the packages."""
 from __future__ import annotations

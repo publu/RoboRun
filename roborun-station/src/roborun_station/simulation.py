@@ -47,6 +47,15 @@ def dashboard_handler(world, port, runs_dir, assets=None):
     thumbnail_lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
+        def log_request(self, code="-", size="-"):
+            # Catalog filters and credentials never belong in an access log.
+            path = unquote(getattr(self, "path", "").partition("?")[0])
+            if path.startswith(("/v1/agent/catalog", "/v1/agent/model")):
+                safe = re.fullmatch(r"/v1/agent/(catalog(?:/endpoint|/rescan|/check)?|model(?:/check)?)", path)
+                self.log_message('"%s %s" %s %s', self.command, path if safe else "/v1/agent/", code, size)
+            else:
+                super().log_request(code, size)
+
         def throttle_thumbnail(self, path):
             # RTT is an untrusted hint. Only explicitly marked thumbnails
             # participate. One bounded slot per known camera on this station.
@@ -80,20 +89,24 @@ def dashboard_handler(world, port, runs_dir, assets=None):
             if allowed(self.headers):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header(
-                    "Access-Control-Allow-Headers", "Content-Type, X-RoboRun-Session, X-RoboRun-Sim-Client"
+                    "Access-Control-Allow-Headers", "Content-Type, X-RoboRun-Session, X-RoboRun-Sim-Client, If-None-Match"
                 )
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Private-Network", "true")
                 self.send_header(
                     "Access-Control-Expose-Headers",
-                    "X-RoboRun-Decision-Latency-Ms, X-RoboRun-Motor-Access, X-RoboRun-Measurement-Source, X-RoboRun-Pip-Interval-Ms, X-RoboRun-Frame-Age-Ms, X-RoboRun-Frame-Redacted, X-RoboRun-Capture-Monotonic-Ns, X-RoboRun-Simulated, X-RoboRun-Frame-SHA256, X-RoboRun-Physical-Accuracy-Eligible",
+                    "ETag, X-RoboRun-Decision-Latency-Ms, X-RoboRun-Motor-Access, X-RoboRun-Measurement-Source, X-RoboRun-Pip-Interval-Ms, X-RoboRun-Frame-Age-Ms, X-RoboRun-Frame-Redacted, X-RoboRun-Capture-Monotonic-Ns, X-RoboRun-Simulated, X-RoboRun-Frame-SHA256, X-RoboRun-Physical-Accuracy-Eligible",
                 )
             self.send_header("X-RoboRun-Simulated", str(simulated).lower())
             self.send_header("X-RoboRun-Physical-Accuracy-Eligible", "false")
-            self.send_header("Cache-Control", "no-store")
+            if self.catalog_etag is not None and code in (200, 304):
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("ETag", self.catalog_etag)
+            else:
+                self.send_header("Cache-Control", "no-store")
             if hasattr(self, "interval_ms"):
                 self.send_header("X-RoboRun-Pip-Interval-Ms", str(self.interval_ms))
-            if code == 204:
+            if code in (204, 304):
                 self.end_headers()
                 return
             if isinstance(value, tuple):
@@ -129,6 +142,8 @@ def dashboard_handler(world, port, runs_dir, assets=None):
             self.wfile.write(data)
 
         def do_GET(self):
+            # Retain the two-argument respond hook used by hardware adapters.
+            self.catalog_etag = None
             origin = self.headers.get("Origin")
             if self.command == "GET" and assets and not self.path.startswith("/v1/"):
                 return assets.do_GET(self)
@@ -150,6 +165,19 @@ def dashboard_handler(world, port, runs_dir, assets=None):
             if self.command == "OPTIONS":
                 return self.respond(200, {})
             try:
+                if self.command == "GET" and path == "/v1/agent/catalog" and hasattr(agent, "catalog"):
+                    query = parse_qs(self.path.partition("?")[2], keep_blank_values=True, max_num_fields=4)
+                    if (set(query) - {"camera", "include"} or len(query.get("camera", [None])) != 1
+                            or query.get("include", ["hidden"]) != ["hidden"]):
+                        raise ValueError
+                    value, etag = agent.catalog.read(
+                        camera=query.get("camera", [None])[0], include_hidden="include" in query)
+                    self.catalog_etag = etag
+                    for field in self.headers.get_all("If-None-Match", []):
+                        if any(tag.strip().removeprefix("W/") in ("*", etag[2:])
+                               for tag in field.split(",")):
+                            return self.respond(304, None)
+                    return self.respond(200, value)
                 if self.command == "DELETE":
                     match = re.fullmatch(r"/v1/agent/skills/([a-f0-9]{32})", path)
                     if not match or self.headers.get("Content-Length", "0") != "0":
@@ -168,9 +196,11 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                         )
                     ):
                         return self.respond(403, dict(error="Dashboard route required"))
-                    body = json.loads(
-                        self.rfile.read(int(self.headers["Content-Length"]))
-                    )
+                    raw = self.rfile.read(int(self.headers["Content-Length"]))
+                    if path.startswith(("/v1/agent/catalog/", "/v1/agent/model")) and hasattr(agent, "catalog"):
+                        body = agent.catalog.decode_request(raw)
+                    else:
+                        body = json.loads(raw)
                     if not isinstance(body, dict):
                         raise ValueError
                 value = agent.route(

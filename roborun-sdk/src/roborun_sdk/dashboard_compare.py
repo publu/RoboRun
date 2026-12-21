@@ -46,19 +46,19 @@ def authorized(agent, body):
     return grant["models"]
 
 
-def _infer(slots, endpoint, codex, context, jpeg, cancel):
+def _infer(agent, endpoint, spec, context, jpeg, cancel):
+    slots = agent.comparison_slots
     start = time.monotonic()
     if not slots.acquire(blocking=False):
         return None, None
     try:
         cancel.check()
-        raw = endpoint.raw(context, jpeg, **({"cancel": cancel} if codex else {}))
+        return agent.planner_call(spec, endpoint, context, jpeg, cancel)
     except (RuntimeError, OSError, ValueError, TypeError):
         # Never forward an upstream exception body, credential, or model text.
-        raw = None
+        return None, time.monotonic() - start
     finally:
         slots.release()
-    return raw, time.monotonic() - start
 
 
 def _validate(agent, run):
@@ -137,7 +137,7 @@ def compare(agent, specs, context, mode, revision, jpeg, stamp, cancel):
     pool = ThreadPoolExecutor(max_workers=len(specs))
     try:
         deadline = time.monotonic() + TIMEOUT
-        jobs = [pool.submit(_infer, agent.comparison_slots, endpoint, spec["protocol"] == "codex", context, jpeg, cancel)
+        jobs = [pool.submit(_infer, agent, endpoint, spec, context, jpeg, cancel)
                 for endpoint, spec in zip(endpoints, specs)]
         while True:
             pending = wait(jobs, timeout=.05).not_done

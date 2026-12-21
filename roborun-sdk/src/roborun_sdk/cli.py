@@ -43,7 +43,7 @@ Start:
   roborun stop                  Stop now, like the Stop button;  roborun down: stop Roborun
 
 Your arms: roborun setup (again any time), roborun hw detect | check | calibrate | motor | arms, roborun profiles.
-Policies & DreamLabs: roborun policy check | run --provider dreamlabs, roborun dreamlabs export | upload | finetune | models.
+Policies & Dream Labs: roborun policy check | run --provider dream, roborun dream export | upload | finetune | models.
 Your own code: roborun new, roborun python FILE, the local API at http://127.0.0.1:8120/v1/docs, roborun docs.
 
 Install: curl -fsSL https://roborun.app/install.sh | sh    Every command: roborun --help-all"""
@@ -695,7 +695,7 @@ def cmd_station(args):
 
 
 USER_COMMANDS = ("observe", "tactile", "finetune", "dagger", "rollout", "vector2video", "imagine", "login", "up", "down", "status", "stop", "setup", "view", "new", "docs", "python", "upgrade", "uninstall",
-                 "hw", "profiles", "policy", "dreamlabs")
+                 "hw", "profiles", "policy", "dream")
 DEVELOPER_COMMANDS = ("doctor", "run", "rt", "clear-stop", "local", "sync", "station", "hardware-station", "body", "sim",
                       "cameras", "settings", "profile", "arms", "arm-check", "arm-calibrate", "calibrate-gripper", "motor",
                       "adapters")
@@ -736,6 +736,11 @@ def add_hw_and_profiles(sub):
 def main(argv=None) -> int:
     from roborun_sdk import devkit
     argv = sys.argv[1:] if argv is None else list(argv)
+    # Accept the earlier vendor-spelled subcommand without advertising two commands.
+    if argv and argv[0].startswith("dream"):
+        from .policy.dream_client import NAMESPACE
+        if argv[0] == NAMESPACE:
+            argv[0] = "dream"
     if argv[:1] == ["dashboard"]:
         from .dashboard import main as dashboard
         return dashboard(argv[1:])

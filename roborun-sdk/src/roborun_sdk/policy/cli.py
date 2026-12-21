@@ -273,9 +273,9 @@ def add_parser(sub):
     s.set_defaults(func=cmd_providers)
 
     def common(s):
-        s.add_argument('--provider', required=True, help='hold, replay, dreamlabs, file.py:Class, module:Class or an installed '
+        s.add_argument('--provider', required=True, help='hold, replay, dream, file.py:Class, module:Class or an installed '
                                                          'provider\'s name')
-        s.add_argument('--model', help="the provider's model (for dreamlabs, defaults to dreamlabs/dream-1-beta)")
+        s.add_argument('--model', help="the provider's model (for dream, defaults to dream-1-beta)")
         s.add_argument('--arms', choices=('left', 'right', 'both'), help='the arms it may move (default: all it drives)')
         s.add_argument('--option', action='append', default=[], metavar='K=V', help="the provider's own options")
         s.add_argument('--sim', action='store_true', help='target a bare `roborun sim` (station on 127.0.0.1:8191, sim-camera.sock)')

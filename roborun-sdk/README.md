@@ -9,7 +9,7 @@ with what it needs to install, start, drive and stop Roborun for you.
 ## 1. Install
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_station-0.1.15-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_sdk-0.1.15-py3-none-any.whl'
 ```
 
 Use a fresh Python 3.12 environment. Run `roborun dashboard` and open the printed loopback URL.
@@ -71,7 +71,7 @@ leaves the arms safe.
 - `roborun --help` for the commands, `roborun status` for what is running, `roborun view` for this robot's own viewer.
 - [docs/BUILDING.md](docs/BUILDING.md), the reference: [your own arms](docs/BUILDING.md#your-arms-setup-and-hardware-checks),
   [profiles and simulation](docs/BUILDING.md#profiles-and-simulation), [the local API](docs/BUILDING.md#the-local-api),
-  [run a DreamLabs policy](docs/BUILDING.md#run-a-dreamlabs-policy) (use DreamLabs through the same `Robot` client and switch providers anytime),
+  [run a Dream Labs policy](docs/BUILDING.md#run-a-dream-policy) (use Dream Labs through the same `Robot` client and switch providers anytime),
   [your own driver, camera and rules](docs/BUILDING.md#your-own-arm-driver), [your own robot body](docs/BUILDING.md#your-own-robot-body)
   (a mobile base or humanoid), [privacy and your data](docs/BUILDING.md#privacy-and-your-data),
   and [upgrading or removing Roborun](docs/BUILDING.md#install-upgrade-and-remove).

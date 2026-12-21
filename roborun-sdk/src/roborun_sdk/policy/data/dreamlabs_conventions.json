@@ -1,10 +1,10 @@
 {
  "schema": "roborun-policy-convention/1",
- "about": "The joint convention of DreamLabs' YAM robot config, read from DreamLabs' published `dreamlabs` wheel (Apache-2.0) by tools/dreamlabs_convention.py. tests/test_dreamlabs_convention.py compares it with Roborun's YAM model and driver config; `verified` models may run the base Dream-1 model.",
+ "about": "The joint convention of Dream Labs' YAM robot config, read from Dream Labs' published robotics wheel (Apache-2.0) by tools/dreamlabs_convention.py. tests/test_dreamlabs_convention.py compares it with Roborun's YAM model and driver config; `verified` models may run the base Dream-1 model.",
  "source": {
-  "package": "dreamlabs",
+  "publisher": "Dream Labs",
   "version": "1.0.42",
-  "wheel": "dreamlabs-1.0.42-py3-none-any.whl",
+  "wheel_tag": "py3-none-any",
   "sha256": "fd6951df26903019c68c4bfb45401099b0240d40bf1e990404d9a2fac6c3291b",
   "license": "Apache-2.0",
   "files": [

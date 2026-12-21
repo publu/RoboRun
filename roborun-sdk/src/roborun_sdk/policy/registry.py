@@ -2,7 +2,7 @@
 
     hold                      built in: keeps the arms where they are (a self-test; it moves nothing)
     replay                    built in: plays back the `action` rows of a recorded episode (an .npz or a LeRobot dataset)
-    dreamlabs                 a DreamLabs model (Dream-1 or your fine-tune), with pip install 'roborun-sdk[dreamlabs]'
+    dream                 a Dream Labs model (Dream-1 or your fine-tune), with pip install 'roborun-sdk[dream]'
     my_policy.py:MyPolicy     a class in a file (the path as given, else under the Roborun home)
     mypackage.policies:Mine   a class in an importable module
     <name>                    a package's entry point in the group `roborun.policies`
@@ -31,7 +31,7 @@ CUSTOM = re.compile(r'(.+\.py|[A-Za-z_][\w.]*):[A-Za-z_]\w*')
 BUILTIN = {
     'hold': ('roborun_sdk.policy.builtin', 'HoldProvider', None, None, None),
     'replay': ('roborun_sdk.policy.builtin', 'ReplayProvider', None, None, None),
-    'dreamlabs': ('roborun_sdk.policy.dreamlabs', 'DreamLabsProvider', 'dreamlabs', 'dream', 'dreamlabs-client'),
+    'dream': ('roborun_sdk.policy.dream_client', 'DreamLabsProvider', 'dream', 'dream', 'dreamlabs_client'),
 }
 
 
@@ -77,6 +77,9 @@ def providers():
     """[ProviderEntry] of every provider this computer has: the built-ins, then the installed entry points."""
     out = [_builtin_entry(name) for name in BUILTIN]
     for name, ep in sorted(entry_points().items()):
+        from .dream_client import NAMESPACE
+        if name == NAMESPACE:
+            name = 'dream'
         if name in BUILTIN:
             continue
         dist = getattr(ep, 'dist', None)
@@ -105,8 +108,11 @@ def _load_file(where, name):
 def resolve(name):
     """The provider class for a name (see the module docstring). Raises PolicyRefused with the reason."""
     if not isinstance(name, str) or not name:
-        raise PolicyRefused('name a policy provider: hold, replay, dreamlabs, file.py:Class, module:Class or an installed name')
+        raise PolicyRefused('name a policy provider: hold, replay, dream, file.py:Class, module:Class or an installed name')
     try:
+        from .dream_client import NAMESPACE
+        if name == NAMESPACE:
+            name = 'dream'
         if name in BUILTIN:
             module, cls = BUILTIN[name][:2]
             if importlib.util.find_spec(module) is None:
@@ -131,7 +137,7 @@ def resolve(name):
         raise PolicyRefused(explain(exc) or f'policy {name}: could not load it ({exc})') from exc
     except Exception as exc:
         raise PolicyRefused(f'policy {name}: could not load it ({type(exc).__name__}: {exc})') from exc
-    raise PolicyRefused(f'unknown policy provider {name!r}: use hold, replay, dreamlabs, an installed entry point '
+    raise PolicyRefused(f'unknown policy provider {name!r}: use hold, replay, dream, an installed entry point '
                         f'({GROUP}), file.py:Class or module:Class')
 
 

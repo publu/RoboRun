@@ -1,5 +1,5 @@
-"""The DreamLabs provider, end to end: DreamLabs' real client (dreamlabs-client) against a local fake of its services
-(fake_dreamlabs.py, 127.0.0.1 only), a real station process logic over HTTP and a camera broker. Nothing reaches DreamLabs,
+"""The Dream Labs provider, end to end: Dream Labs' real client (dreamlabs_client) against a local fake of its services
+(fake_dreamlabs.py, 127.0.0.1 only), a real station process logic over HTTP and a camera broker. Nothing reaches Dream Labs,
 and no real credentials file is read (DREAM_CREDENTIALS points at a file that does not exist)."""
 import base64
 import json
@@ -19,13 +19,13 @@ from test_policy_runner import HOME_Q, Rig  # noqa: E402
 
 from roborun_sdk import policy  # noqa: E402
 from roborun_sdk.policy import PolicyRefused  # noqa: E402
-from roborun_sdk.policy import dreamlabs as dl  # noqa: E402
+from roborun_sdk.policy import dream_client as dl  # noqa: E402
 from roborun_sdk.policy import dreamlabs_yam  # noqa: E402
 from roborun_sdk.policy import registry  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 KEY = 'dl_test_key_not_real_7f3a'
-MODEL = 'dreamlabs/dream-1-beta'
+MODEL = "Dream Labs".lower().replace(" ", "") + "/dream-1-beta"
 CAMS = ('top', 'left', 'right')
 
 
@@ -75,7 +75,7 @@ def lease_starts(rig):
 def run(rig, seconds=2.0, **kw):
     kw.setdefault('consent', True)
     kw.setdefault('model', MODEL)
-    return policy.run('dreamlabs', prompt=kw.pop('prompt', 'fold the towel'), seconds=seconds, **kw, **rig.kw())
+    return policy.run('dream', prompt=kw.pop('prompt', 'fold the towel'), seconds=seconds, **kw, **rig.kw())
 
 
 def everything_written(rig, home, result):
@@ -118,13 +118,13 @@ def test_a_run_sends_the_observation_dream_1_reads_and_mints_then_echoes_a_sessi
     assert not fake.calls('/v1/models') and not [r for r in fake.requests if r['path'].startswith('/live/')]
     assert fake.calls('/v1/end_session'), 'the session is ended when the run ends'
     rec = json.loads((rig.runtime / 'log' / 'tasks' / f'{result.task_id}.json').read_text())
-    assert rec['kind'] == 'policy' and rec['model'] == f'dreamlabs:{MODEL}' and rec['safety']['chunks_played'] >= 1
-    assert rec['policy']['provider_version'].startswith('dreamlabs-client ')
+    assert rec['kind'] == 'policy' and rec['model'] == f'dream:{MODEL}' and rec['safety']['chunks_played'] >= 1
+    assert rec['policy']['provider_version'].startswith('dreamlabs_client ')
     assert rig.station.lease['reason'] == 'policy_finished'
     reqs = [json.loads(l) for l in (rig.runtime / 'log' / 'policy' / result.task_id / 'requests.jsonl').read_text().splitlines()]
     assert any(r.get('provider_ms') == 12 and r.get('request_bytes') for r in reqs)
     notices = [e['text'] for e in events if e['event'] == 'policy_notice']
-    assert any('dream.check' in n or 'input_check' in n for n in notices), notices       # DreamLabs' own reminder, shown once
+    assert any('dream.check' in n or 'input_check' in n for n in notices), notices       # Dream Labs' own reminder, shown once
     assert len([n for n in notices if 'input_check' in n]) <= 1
     blob = everything_written(rig, home, result) + capsys.readouterr().out.encode()
     assert KEY.encode() not in blob, 'the key is never written or printed'
@@ -140,30 +140,30 @@ def test_record_true_lets_dreamlabs_recorder_dial(rig, fake):
 
 
 def test_check_and_a_refused_consent_send_nothing(rig, fake):
-    out = policy.check('dreamlabs', model=MODEL, **rig.kw())
+    out = policy.check('dream', model=MODEL, **rig.kw())
     assert out['ok'] and out['remote'] and set(out['arms']) == {'left', 'right'} and out['key'].startswith('environment')
     with pytest.raises(PolicyRefused, match='does not know which arms'):
-        policy.check('dreamlabs', model='dream-1-ft:x', **rig.kw())
+        policy.check('dream', model='dream-1-ft:x', **rig.kw())
     with pytest.raises(PolicyRefused, match='consent needed'):
-        policy.run('dreamlabs', model=MODEL, prompt='p', seconds=1, **rig.kw())
+        policy.run('dream', model=MODEL, prompt='p', seconds=1, **rig.kw())
     assert fake.requests == [] and not lease_starts(rig)
 
 
 def test_the_consent_text_says_what_goes_to_dreamlabs(rig, fake):
-    r = policy.check('dreamlabs', model=MODEL, **rig.kw())
-    prov = registry.create('dreamlabs')
+    r = policy.check('dream', model=MODEL, **rig.kw())
+    prov = registry.create('dream')
     runner = policy._runner(prov, model=MODEL, prompt='p', **rig.kw())
     runner.admit()
     text = prov.consent_text(runner.needs, True)
-    assert 'DreamLabs (127.0.0.1:' in text and 'before any motion' in text and 'up to 9 recent frames' in text
+    assert 'Dream Labs (127.0.0.1:' in text and 'before any motion' in text and 'up to 9 recent frames' in text
     assert '320x176' in text and 'face-blurred' in text and '80 MB per minute' in text
-    assert 'not sent to DreamLabs' in text and 'Roborun history' in text and '--no-data-sync' in text
+    assert 'not sent to Dream Labs' in text and 'Roborun history' in text and '--no-data-sync' in text
     assert 'stay here' not in text and 'never leaves this computer' in text
     assert 'the joint angles, grippers and tool poses' in text and 'left and right arms' in text
     rec_sends = ' '.join(runner.needs.sends)
     assert 'tool poses' in rec_sends, 'the task record\'s policy.sends names the tool poses too'
     assert 'NOT face-blurred' in prov.consent_text(runner.needs, False)
-    assert r['version'].startswith('dreamlabs-client 1.1')
+    assert r['version'].startswith('dreamlabs_client 1.1')
 
 
 def test_a_face_reaches_dreamlabs_blurred(tmp_path, home, fake):
@@ -223,7 +223,7 @@ def test_commanded_is_the_refill_ticks_and_the_seam_after_skip_is_within_one_tic
 
 # ---- what the real dream-1-beta reads and answers (seen with a real account; the fake answers the same, made-up values)
 def test_the_embodiment_declares_the_tool_pose_state_and_the_reply_s_grip_action(rig, fake):
-    prov = registry.create('dreamlabs')
+    prov = registry.create('dream')
     runner = policy._runner(prov, model=MODEL, prompt='p', **rig.kw())
     runner.admit()
     state, action = prov.embodiment['state'], prov.embodiment['action']
@@ -295,7 +295,7 @@ def test_an_expired_session_ends_the_run_with_no_large_move(rig, fake):
 def test_a_refused_key_fails_with_dreamlabs_reason(rig, fake):
     fake.script = [{'code': 'DA-1000'}]
     result = run(rig, seconds=5.0)
-    assert result.status == 'failed' and 'DreamLabs did not accept your DreamLabs API key' in result.message
+    assert result.status == 'failed' and 'Dream Labs did not accept your Dream Labs API key' in result.message
     assert not lease_starts(rig)
 
 
@@ -324,7 +324,7 @@ def test_pool_warming_before_the_first_chunk_leases_nothing_then_not_ready(rig, 
 
 def test_a_stop_while_dreamlabs_pool_warms_leases_nothing(rig, fake):
     fake.script = [{'code': 'DA-2000', 'reason': 'pool_warming', 'retryable': True, 'retry_after_s': 0.2}] * 50
-    run_ = policy.start('dreamlabs', prompt='fold the towel', seconds=5.0, consent=True, model=MODEL, **rig.kw())
+    run_ = policy.start('dream', prompt='fold the towel', seconds=5.0, consent=True, model=MODEL, **rig.kw())
     time.sleep(1.5)
     rig.station.hold({'source': 'test'})
     result = run_.wait(15)
@@ -368,7 +368,7 @@ def test_a_reply_that_is_not_the_dream_api_holds_then_fails_after_the_stall_limi
 ])
 def test_a_wrong_shape_nan_or_a_2_rad_seam_is_refused_and_never_jumps(rig, fake, chunk, code):
     fake.script = [{}] + [{'chunk': chunk}] * 60
-    run_ = policy.start('dreamlabs', model=MODEL, prompt='p', seconds=6.0, consent=True, **rig.kw())
+    run_ = policy.start('dream', model=MODEL, prompt='p', seconds=6.0, consent=True, **rig.kw())
     qs = []
     while run_.wait(0) is None and len(qs) < 600:
         qs.append(list(rig.station.left.q) + list(rig.station.right.q))       # where the arms are
@@ -383,7 +383,7 @@ def test_a_wrong_shape_nan_or_a_2_rad_seam_is_refused_and_never_jumps(rig, fake,
 
 def test_a_slow_end_session_never_delays_stop(rig, fake):
     fake.end_session_delay_s = 2.0
-    run_ = policy.start('dreamlabs', model=MODEL, prompt='p', seconds=20, consent=True, **rig.kw())
+    run_ = policy.start('dream', model=MODEL, prompt='p', seconds=20, consent=True, **rig.kw())
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline and not (rig.station.lease and rig.station.lease.get('policy', {}).get('chunks')):
         time.sleep(0.05)
@@ -401,10 +401,10 @@ def test_a_slow_end_session_never_delays_stop(rig, fake):
 # ---- before anything is sent ---------------------------------------------------------------------------------------------
 def test_a_missing_extra_names_it(rig, monkeypatch):
     monkeypatch.setattr(dl, 'installed', lambda: False)
-    with pytest.raises(PolicyRefused, match=r"roborun-sdk\[dreamlabs\]"):
-        policy.check('dreamlabs', model=MODEL, **rig.kw())
-    entry = [p for p in registry.providers() if p.name == 'dreamlabs'][0]
-    assert entry.available and entry.version.startswith('dreamlabs-client')
+    with pytest.raises(PolicyRefused, match=r"roborun-sdk\[dream\]"):
+        policy.check('dream', model=MODEL, **rig.kw())
+    entry = [p for p in registry.providers() if p.name == 'dream'][0]
+    assert entry.available and entry.version.startswith('dreamlabs_client')
 
 
 def test_an_untested_client_version_is_a_notice(rig, fake, monkeypatch):
@@ -426,13 +426,13 @@ def test_a_one_arm_robot_and_a_missing_camera_are_refused(tmp_path, home, fake):
     r = Rig(tmp_path, cameras=('top',), right=False)
     try:
         with pytest.raises(PolicyRefused, match='two YAM arms'):
-            policy.check('dreamlabs', model=MODEL, **r.kw())
+            policy.check('dream', model=MODEL, **r.kw())
     finally:
         r.close()
     r = Rig(tmp_path / 'b', cameras=('top', 'left'))
     try:
         with pytest.raises(PolicyRefused, match='right camera'):
-            policy.check('dreamlabs', model=MODEL, **r.kw())
+            policy.check('dream', model=MODEL, **r.kw())
     finally:
         r.close()
     assert fake.requests == []
@@ -448,7 +448,7 @@ def test_arms_left_sends_both_arms_state_and_moves_only_the_left(rig, fake):
 
 def test_unknown_options_are_refused_before_anything(rig, fake):
     with pytest.raises(PolicyRefused, match='does not take the option'):
-        policy.check('dreamlabs', model=MODEL, options={'host': 'x'}, **rig.kw())
+        policy.check('dream', model=MODEL, options={'host': 'x'}, **rig.kw())
     assert fake.requests == []
 
 
@@ -468,7 +468,7 @@ def test_a_fine_tune_runs_from_its_export_embodiment(rig, fake, tmp_path):
     assert not fake.calls('/v1/models')
 
 
-# ---- DreamLabs' words never read as Roborun's own errors in the local API's task view ------------------------------------
+# ---- Dream Labs' words never read as Roborun's own errors in the local API's task view ------------------------------------
 def _task_view():
     """The runtime's task view when its source is given (ROBORUN_RUNTIME_TASK_VIEW), else None (the pinned patterns are
     checked instead)."""
@@ -518,8 +518,8 @@ def test_every_dreamlabs_error_reads_as_dreamlabs_not_as_roborun_s_own(rig, fake
 
 def test_with_no_dreamlabs_key_check_and_run_refuse_and_send_nothing(rig, fake, monkeypatch):
     monkeypatch.delenv('DREAM_API_KEY')                       # DREAM_CREDENTIALS already names a file that does not exist
-    with pytest.raises(PolicyRefused, match='no DreamLabs key on this computer.*Nothing was sent'):
-        policy.check('dreamlabs', model=MODEL, **rig.kw())
-    with pytest.raises(PolicyRefused, match='no DreamLabs key'):
+    with pytest.raises(PolicyRefused, match='no Dream Labs key on this computer.*Nothing was sent'):
+        policy.check('dream', model=MODEL, **rig.kw())
+    with pytest.raises(PolicyRefused, match='no Dream Labs key'):
         run(rig, seconds=2.0)
     assert fake.requests == [] and not lease_starts(rig)

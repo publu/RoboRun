@@ -1,6 +1,6 @@
-"""Roborun episodes in the dataset format DreamLabs accepts, checked offline by DreamLabs' own validator
-(dream.datasets validate_dataset), and the opt-in upload / fine-tune against the local fake of DreamLabs' data service
-(fake_dreamlabs.py, 127.0.0.1 only). Nothing reaches DreamLabs."""
+"""Roborun episodes in the dataset format Dream Labs accepts, checked offline by Dream Labs' own validator
+(dream.datasets validate_dataset), and the opt-in upload / fine-tune against the local fake of Dream Labs' data service
+(fake_dreamlabs.py, 127.0.0.1 only). Nothing reaches Dream Labs."""
 import io
 import json
 import zipfile
@@ -18,7 +18,7 @@ from fake_dreamlabs import FakeDreamLabs  # noqa: E402
 from fake_policy_bits import own_home  # noqa: E402
 
 from roborun_sdk import camera_privacy, dataset  # noqa: E402
-from roborun_sdk.policy import dreamlabs as dl, dreamlabs_data as dd  # noqa: E402
+from roborun_sdk.policy import dream_client as dl, dreamlabs_data as dd  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PHOTO = cv2.imread(str(HERE / 'data' / 'astronaut_face.jpg'))            # NASA's public-domain portrait (BGR)
@@ -91,7 +91,7 @@ def faces_in(mp4):
 def yam_root(tmp_path):
     root = tmp_path / 'ds'
     episode(root, prompt='runtime task', extras=dict(task_id='r' * 32, outcome='done'), face=True)
-    episode(root, prompt='fold the towel', extras=dict(task_id='p' * 32, provider='dreamlabs', outcome='done',
+    episode(root, prompt='fold the towel', extras=dict(task_id='p' * 32, provider='dream', outcome='done',
                                                         gripper_units='station', jaw_range=dict(left=[0, 1], right=[0, 1])))
     return root
 
@@ -111,7 +111,7 @@ def test_an_export_passes_dreamlabs_own_check_and_its_videos_are_blurred(yam_roo
     info = json.loads((session / 'meta' / 'info.json').read_text())
     assert set(info['features']) == {'observation.state', 'action', 'timestamp', 'frame_index', 'episode_index', 'index',
                                      'task_index', 'observation.images.top', 'observation.images.left_wrist',
-                                     'observation.images.right_wrist'}           # only what DreamLabs reads: no effort, no temps
+                                     'observation.images.right_wrist'}           # only what Dream Labs reads: no effort, no temps
     t = pq.read_table(session / 'data' / 'chunk-000' / 'episode_000000.parquet')
     state = np.array(t.column('observation.state').to_pylist())
     assert abs(state[0, 6] - 0.25) < 1e-6 and abs(state[0, 13] - 0.75) < 1e-6
@@ -119,7 +119,7 @@ def test_an_export_passes_dreamlabs_own_check_and_its_videos_are_blurred(yam_roo
     dst = session / 'videos' / 'chunk-000' / 'observation.images.top' / 'episode_000000.mp4'
     assert faces_in(src) >= 1 and faces_in(dst) == 0
     report = json.loads((out / 'validation.json').read_text())
-    assert report['ok'] and report['client'].startswith('dreamlabs-client')
+    assert report['ok'] and report['client'].startswith('dreamlabs_client')
     from dream import datasets
     assert datasets.validate_dataset(str(out / 'dataset'), cfg).ok                      # the check itself, once more
 
@@ -218,12 +218,12 @@ def test_an_export_that_fails_dreamlabs_check_cannot_be_uploaded(yam_root, tmp_p
 def test_the_command(yam_root, tmp_path, home, capsys):
     from roborun_sdk import cli
     out = tmp_path / 'export'
-    assert cli.main(['dreamlabs', 'export', '--dataset', str(yam_root), '--out', str(out)]) == 0
+    assert cli.main(['dream', 'export', '--dataset', str(yam_root), '--out', str(out)]) == 0
     text = capsys.readouterr().out
-    assert 'exported 2 episodes' in text and "DreamLabs' check: ok" in text
-    assert cli.main(['dreamlabs', 'upload', str(out), '--name', 'towels-v1']) == 2     # no terminal, no --yes
+    assert 'exported 2 episodes' in text and "Dream Labs' check: ok" in text
+    assert cli.main(['dream', 'upload', str(out), '--name', 'towels-v1']) == 2     # no terminal, no --yes
     assert 'nothing was sent' in capsys.readouterr().err
-    assert cli.main(['dreamlabs', 'status']) == 0
+    assert cli.main(['dream', 'status']) == 0
 
 
 def test_an_arm_with_unknown_gripper_units_writes_nothing(tmp_path, home):

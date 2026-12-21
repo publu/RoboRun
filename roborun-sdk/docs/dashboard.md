@@ -7,18 +7,18 @@ The local dashboard runs on your computer. Start with simulation. It does not re
 Use a fresh Python 3.12 environment with a working MuJoCo graphics backend (EGL on Linux).
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl' mujoco==3.17.0
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_station-0.1.15-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_sdk-0.1.15-py3-none-any.whl' mujoco==3.17.0
 ```
 
-With the two 0.1.14 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.14' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
+With the two 0.1.15 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.15' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
 
 For offline use, prepare a complete wheelhouse on a connected machine with the same OS, architecture and Python version. Include both release wheels and every transitive dependency. Transfer the resulting directory to the offline computer.
 
 ```sh
 # Connected computer
-python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.14' mujoco==3.17.0
+python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.15' mujoco==3.17.0
 # Offline computer
-python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.14' mujoco==3.17.0
+python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.15' mujoco==3.17.0
 ```
 
 The optional local model needs its own dependencies and weight files.
@@ -58,7 +58,7 @@ Run `python cart.py`. Choose **Connect my robot** and enter `http://127.0.0.1:18
 For a custom station that already runs separately, the dashboard alone needs only the base pair.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_station-0.1.15-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_sdk-0.1.15-py3-none-any.whl
 roborun dashboard
 ```
 
@@ -107,7 +107,7 @@ Only an explicitly commissioned station can accept hardware approvals with
 For local CPU inference, use a separate Python 3.12 environment. Download the Qwen snapshot once with the Hugging Face CLI. The server reads local files only. CPU inference was tested with Transformers 5.5.4 in the build walkthrough and 5.24.1 in independent verification. The command below selects the latter. The tested CPU pair was torch 2.16.0+cpu and torchvision 0.29.2+cpu. The SDK wheel bundles the example Python modules under `roborun_sdk._docs.examples`, so the module command runs without a checkout.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_station-0.1.15-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_sdk-0.1.15-py3-none-any.whl
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install torchvision --index-url https://download.pytorch.org/whl/cpu
 python -m pip install 'transformers==5.24.1' pillow huggingface_hub
@@ -162,6 +162,30 @@ the station that issued it. Stop and station or camera changes require fresh con
   the active selection. An empty object checks the current selection. Switching
   to a checked model still clears sharing. Compare needs separate consent for
   every destination on the same frame.
+
+### Models for the connected robot
+
+Open **Models** to see planners, local models, fast checks and policies.
+The catalog shows where a request runs and what a check has measured. A policy
+family is a setup option. It has no active checkpoint and cannot run on a robot.
+
+* `GET /v1/agent/catalog?camera=front` returns `roborun.catalog/1`. Pass the
+  current camera ID. Use `include=hidden` to inspect incompatible entries.
+  Keep the ETag for that query and send it in `If-None-Match` to reuse a
+  cached response on HTTP 304.
+* Use the dashboard session for writes. POST an empty object to
+  `/v1/agent/catalog/rescan` to refresh local discovery. To configure a server,
+  POST `preset`, `protocol`, `endpoint`, `model` and `key_env` to
+  `/v1/agent/catalog/endpoint`. Supply only the name of the environment variable
+  holding the credential on the station. Never send a key in JSON or a URL.
+* POST an entry's `id` to `/v1/agent/catalog/check` to check reachability
+  without sharing an image. POST the `id` to `/v1/agent/model` to select it,
+  then review and renew camera sharing.
+* Visual fast checks are for review questions on the stock **simulated arm**
+  front camera only. Other robots, remapped cameras and modified views are
+  outside this calibration. The station abstains before visual inference.
+  Telemetry still uses the selected camera's measured age. An age at or above
+  `camera_stale_after_s` is stale. A fast check never grants motion authority.
 
 ### Optional arm geometry
 
@@ -260,7 +284,7 @@ Native `video2vector` projection runs in the hosted private service. The public 
 Given a plan, the SDK runs `vector2video` forward kinematics and preview rendering locally. Try the bundled synthetic example in a fresh environment.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_station-0.1.14-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.14/roborun_sdk-0.1.14-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_station-0.1.15-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.15/roborun_sdk-0.1.15-py3-none-any.whl'
 python -m roborun_sdk._docs.examples.vector2video
 ```
 

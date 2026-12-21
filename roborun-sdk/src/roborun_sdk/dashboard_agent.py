@@ -4,7 +4,6 @@ import base64
 import hashlib
 import json
 import math
-import os
 from pathlib import Path
 import re
 import threading
@@ -19,6 +18,8 @@ from .dashboard_skills import Skills, builtins as builtin_skills
 FLAGS = dict(simulated=True, physical_accuracy_eligible=False)
 DATA = ["jpeg", "instruction", "tools"]
 PROPOSAL_TTL_S = 26.5
+CAMERA_STALE_AFTER_S = .5
+QWEN_MODEL = "Qwen/Qwen3-VL-2B-Instruct"
 HOOKS = ("correction", "replay", "export", "train", "eval")
 
 
@@ -56,27 +57,41 @@ def schema(world):
     return tools
 
 
-def compatible_models(world):
+def camera_limit(world):
+    """A station can set a stricter camera age limit, never relax the review bound."""
+    limit = getattr(world, "camera_stale_after_s", CAMERA_STALE_AFTER_S)
+    return limit if type(limit) in (float, int) and 0 < limit <= CAMERA_STALE_AFTER_S else CAMERA_STALE_AFTER_S
+
+
+def compatible_models(world, entries=None):
     """Describe protocol compatibility only. Never probe, configure or grant access."""
     info = getattr(world, "camera_info", {})
     cameras = [name for name in world.names
                if info.get(name, {}).get("state") in (None, "streaming")]
-    if not cameras:
-        return []
-    return [
-        dict(family=family, protocols=protocols, default_model=model,
-             cameras=cameras.copy(), actions=list(world.tools),
-             modes=["describe", "task"] if world.tools else ["describe"],
-             proposal_only=True)
-        for family, protocols, model in (
-            ("codex", ["codex"], DEFAULT_MODEL),
-            ("offline", ["openai"], "Qwen/Qwen3-VL-2B-Instruct"),
-            ("byo", ["openai", "anthropic"], None),
-        )
-    ]
+    if entries is None:
+        # Standalone world metadata has no station session or verification proof.
+        entries = [
+            dict(family="codex", id="planner:signed-in:" + DEFAULT_MODEL, display_name="GPT-6.3 Astra"),
+            dict(family="offline", id="local:builtin:qwen3-vl-2b", display_name="Qwen3-VL-2B"),
+            dict(family="byo", id="planner:custom", display_name="Your GPU endpoint"),
+        ]
+    defaults = {"codex": (["codex"], DEFAULT_MODEL), "offline": (["openai"], QWEN_MODEL),
+                "byo": (["openai", "anthropic"], None)}
+    choices = []
+    for entry in entries:
+        available = entry.get("cameras", cameras)
+        if available:
+            protocols, model = defaults[entry["family"]]
+            choices.append(dict(family=entry["family"], protocols=protocols, default_model=model,
+                                id=entry["id"], display_name=entry["display_name"],
+                                state=entry.get("state", "not_checked"), cameras=list(available),
+                                actions=list(world.tools), proposal_only=True,
+                                modes=["describe", "task"] if world.tools else ["describe"]))
+    return choices
 
 
 REQUEST_ERRORS = {
+    "key_in_request": "Keep credentials on the station. Supply only the environment variable name.",
     "invalid_request": "Check the request fields and use a current proposal.",
     "session_expired": "Station session expired. Reconnect and allow sharing again.",
     "consent_missing": "Allow sharing for the selected camera and model, then retry.",
@@ -242,6 +257,8 @@ def omit_invalid(run):
 
 class Agent:
     def __init__(self, world, runs_dir):
+        from .dashboard_catalog import Catalog
+
         self.w = world
         self.flags = getattr(world, "flags", FLAGS)
         world.review_agent = self
@@ -253,9 +270,21 @@ class Agent:
         self.config = self.root / (
             "model-" + hashlib.sha256(world.profile.encode()).hexdigest()[:16] + ".json"
         )
-        self.model = json.loads(self.config.read_text()) if self.config.exists() else {}
-        self.selected_model = self.model.pop("selected_model", None)
-        self.model.pop("provider", None)
+        self.catalog = Catalog(self)
+        self.model, self.selected_model = {}, None
+        if self.config.is_file():
+            try:
+                # Old or hand-edited configuration must never echo credentials.
+                stored = self.catalog.decode_request(self.config.read_bytes())
+                self.catalog.validate_input(stored)
+                selected = stored.pop("selected_model", None)
+                stored.pop("provider", None)
+                self.model = self.model_spec(stored)
+                if selected == self.model["model"]:
+                    self.selected_model = selected
+            except (OSError, TypeError, ValueError):
+                # Leave invalid files untouched and require explicit configuration.
+                pass
         self.model_error = None
         self.status = "unchecked" if self.model else "unconfigured"
         self.session = None
@@ -354,11 +383,7 @@ class Agent:
         if config.get("protocol") == "codex":
             return CodexAppServer(config["model"], timeout)
         url = config["endpoint"]
-        key = (
-            os.environ.get("ROBORUN_MODEL_KEY")
-            if url == os.environ.get("ROBORUN_MODEL_ENDPOINT")
-            else None
-        )
+        key = self.catalog.credential(config)
         if (
             not isinstance(url, str)
             or (key and (key in url or key in config["model"]))
@@ -368,11 +393,24 @@ class Agent:
         ):
             raise ValueError
         from urllib.parse import urlsplit
-        if urlsplit(url).port == 8120:
+        from .dashboard_catalog import PROTECTED_PORTS
+        if urlsplit(url).port in PROTECTED_PORTS:
             raise ValueError
         return ChatEndpoint(
             url, config["model"], protocol=config["protocol"], key=key, timeout=timeout
         )
+
+    def planner_call(self, spec, endpoint, context, jpeg, cancel):
+        """Time real planner invocations, including Compare, never readiness vetoes."""
+        started = time.monotonic()
+        try:
+            kwargs = {"cancel": cancel} if spec["protocol"] == "codex" else {}
+            raw = endpoint.raw(context, jpeg, **kwargs)
+        finally:
+            elapsed = time.monotonic() - started
+            with self.w.lock:
+                self.catalog.record_planner(spec, elapsed * 1000)
+        return raw, elapsed
 
     def station_status(self):
         """Sample under the station lock. A task cannot span a readiness gap."""
@@ -383,6 +421,7 @@ class Agent:
             self.session = None
             raise
         self.expire_reviews()  # The status read itself may have crossed the deadline.
+        self.catalog.observed(s)
         connected = s.get("review_connected", s["ok"])
         if not connected:
             self.reset(failure=AgentRequestError("readiness_dropped", s.get("readiness_reason")))
@@ -424,6 +463,7 @@ class Agent:
                 if self.pending and self.pending[0]["revision"] != self.revision():
                     self.invalidate(failure=AgentRequestError("revision_changed"))
                 connected = s.get("review_connected", s["ok"])
+                models, catalog_etag = self.catalog.summary()
                 cards = []
                 samples = s.get("cameras")
                 for i, name in enumerate(w.names):
@@ -441,7 +481,9 @@ class Agent:
                     kind=w.kind,
                     profile=w.profile,
                     tools=schema(w),
-                    compatible_models=compatible_models(w) if connected else [],
+                    compatible_models=models if connected else [],
+                    catalog_etag=catalog_etag,
+                    camera_stale_after_s=camera_limit(w),
                     cameras=cards,
                     sensors=w.sensors,
                     preview_supported=callable(getattr(w, "preview", None)),
@@ -457,7 +499,11 @@ class Agent:
         if path == "/v1/agent/skills":
             return dict(ok=True, builtins=builtin_skills(w), custom=self.skills.read())
         if path == "/v1/agent/local-models":
-            return self.local_models.read()
+            result = self.local_models.read()
+            result["servers"] = self.catalog.discovered(result["servers"])
+            return result
+        if path == "/v1/agent/catalog":
+            return self.catalog.read()[0]
         if path == "/v1/agent/evals":
             from .dashboard_evals import leaderboard
             return leaderboard(self.root, w.profile)
@@ -548,10 +594,27 @@ class Agent:
                 raise ValueError
             if hook[2] == "correction":
                 b = dict(b, _session=session)
-            return handler(hook[2], self.read("/v1/runs/" + hook[1]), b, **self.flags)
+            result = handler(hook[2], self.read("/v1/runs/" + hook[1]), b, **self.flags)
+            if hook[2] in ("export", "train", "eval"):
+                with w.lock:
+                    self.catalog.history_changed()
+            return result
         if not path.startswith("/v1/agent/"):
             return w.post(path, b, client)
         op = path[10:]
+        if op in ("catalog/rescan", "catalog/endpoint", "catalog/check", "model", "model/check",
+                  "consent", "compare", "ask"):
+            with w.lock:
+                if not session or session != self.session:
+                    raise AgentRequestError("session_expired")
+            self.catalog.validate_input(b)
+            if (op in ("catalog/check", "model") and set(b) == {"id"}
+                    and isinstance(b["id"], str) and b["id"].startswith("local:")):
+                self.catalog.discover()
+            if op == "catalog/rescan":
+                if b:
+                    raise ValueError
+                return self.catalog.rescan(session)
         if op == "decide":
             from .dashboard_decide import decide
             return decide(self, b, session)
@@ -573,9 +636,12 @@ class Agent:
     def _request(self, op, b, session):
         w = self.w
         path = "/v1/agent/" + op
+        catalog_id = None
         with w.lock:
             if op == "session":
+                self.catalog.validate_input(b)
                 self.checked_models.clear()
+                self.catalog.clear_checks()
                 self.reset()
                 self.session = uuid.uuid4().hex
                 return dict(session=self.session)
@@ -591,14 +657,24 @@ class Agent:
                 return select(self, b)
             if op == "skills":
                 return self.skills.change(body=b)
+            if op == "catalog/endpoint":
+                return self.catalog.save_endpoint(b)
+            if op == "catalog/check":
+                if set(b) != {"id"}:
+                    raise ValueError
+                catalog_id = b["id"]
+                b = self.catalog.resolve(catalog_id)
+                credential_name = self.catalog.key_env(b)
+                op = "model/check"
             if op == "model":
-                b = self.model_spec(b)
+                by_id = set(b) == {"id"}
+                b = self.catalog.resolve(b["id"]) if by_id else self.model_spec(b)
                 self.endpoint(b, 5)
                 self.reset()
                 save(self.config, b)
                 # Reuse only the exact station-verified spec in this session.
                 # Sharing was cleared above. Codex also verifies every turn.
-                cached = b != self.model and b in self.checked_models
+                cached = (by_id or b != self.model) and b in self.checked_models
                 self.model = b
                 self.selected_model = b["model"] if cached else None
                 self.model_error = None
@@ -684,17 +760,23 @@ class Agent:
                 endpoint = self.endpoint(spec, 120 if op == "ask" else (30 if codex else 5))
         if op == "model/check":
             error = None
+            started = time.monotonic()
             try:
                 ready = (endpoint.check(cancel)["selected_model"] == endpoint.model
                          if codex else endpoint.raw({}, None, check=True))
             except PlannerError as exc:
                 error, ready = str(exc), False
-            except (RuntimeError, AttributeError, InterruptedError):
+            except (RuntimeError, AttributeError, OSError):
                 ready = False
+            elapsed = (time.monotonic() - started) * 1000
             with w.lock:
                 cancel.check()
                 if session != self.session or token != self.token:
                     raise AgentRequestError("request_cancelled")
+                if catalog_id and (self.catalog.resolve(catalog_id) != spec
+                                   or self.catalog.key_env(spec) != credential_name):
+                    raise AgentRequestError("request_cancelled")
+                self.catalog.record_planner(spec, elapsed, bool(ready))
                 status = "ready" if ready else "unavailable"
                 selected = spec["model"] if ready else None
                 if spec in self.checked_models:
@@ -702,6 +784,11 @@ class Agent:
                 if ready:
                     self.checked_models.append(spec.copy())
                     self.checked_models = self.checked_models[-12:]
+                if catalog_id:
+                    if not ready and spec == self.model:
+                        self.status, self.selected_model, self.model_error = status, None, error
+                        self.reset()
+                    return self.catalog.lookup(catalog_id)
                 if candidate:
                     return self.model_status(spec, status, selected, error)
                 self.status, self.selected_model, self.model_error = status, selected, error
@@ -748,10 +835,8 @@ class Agent:
                 with w.lock:
                     if self.cancel is cancel:
                         self.comparing_revision = None
-        started = time.monotonic()
         try:
-            raw = endpoint.raw(context, jpeg, cancel=cancel) if codex else endpoint.raw(context, jpeg)
-            latency = time.monotonic() - started
+            raw, latency = self.planner_call(spec, endpoint, context, jpeg, cancel)
         except InterruptedError:
             cancel.check()
             raise AgentRequestError("request_cancelled") from None
@@ -760,6 +845,8 @@ class Agent:
                 cancel.check()
                 if token == self.token:
                     self.status = "unavailable"
+                    if spec in self.checked_models:
+                        self.checked_models.remove(spec)
                     self.model_error = str(exc) if isinstance(exc, PlannerError) else None
                     self.reset()
             raise AgentRequestError("model_unavailable") from None
@@ -1011,3 +1098,6 @@ class Agent:
             if task["status"] == "done" and hasattr(self.w, "measure"):
                 r.update(self.w.measure(r))
         save(path, r)
+        if r.get("parent_id"):
+            with self.w.lock:
+                self.catalog.history_changed()

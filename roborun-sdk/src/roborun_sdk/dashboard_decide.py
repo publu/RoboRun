@@ -7,11 +7,25 @@ import re
 import time
 
 from . import decision_engine as de
-from .dashboard_agent import AgentRequestError, READINESS_MESSAGES
+from .dashboard_agent import AgentRequestError, READINESS_MESSAGES, camera_limit
 
 _QUERIES = {"bool": de.BoolQuery, "choice": de.ChoiceQuery, "score": de.ScoreQuery}
 _VISUAL = {"clip": de.ClipSinglePassBackend, "vlm": de.VlmLogitSinglePassBackend}
 _PRESETS = {"clip": de.CLIP_ROBOT_PRESET, "vlm": de.VLM_ROBOT_PRESET}
+
+
+def preset_name(name, backend):
+    """Report the fit actually loaded, or the adapter's default CPU fit before loading."""
+    actual = getattr(backend, "preset", None)
+    if backend is None:
+        actual = de.VLM_CPU_ROBOT_PRESET if name == "vlm" else _PRESETS[name]
+    if actual is _PRESETS[name]:
+        return name.upper() + "_ROBOT_PRESET"
+    if name == "vlm" and actual is de.VLM_CPU_ROBOT_PRESET:
+        return "VLM_CPU_ROBOT_PRESET"
+    return None
+
+
 _FIELDS = {"backend", "camera", "instruction", "queries", "route", "mode",
            "min_confidence", "temperature", "telemetry", "jpeg_base64"}
 # Only semantic aliases for known station tools. No default distances or angles.
@@ -107,6 +121,7 @@ def _parse(body, world):
 
 def _camera_facts(facts, camera, status, gate, world):
     """Use the selected feed only. A streaming flag is not a timestamp."""
+    limit = camera_limit(world)
     cameras = status.get("cameras")
     if isinstance(cameras, list):
         cameras = {c["id"]: c for c in cameras if isinstance(c, dict) and isinstance(c.get("id"), str)}
@@ -121,7 +136,7 @@ def _camera_facts(facts, camera, status, gate, world):
     # A global veto still applies. Unscoped positive facts on a multi-camera
     # station cannot establish that the selected feed has a recent frame.
     age_ms = facts.pop("camera_age_ms", None)
-    if age_ms is not None and (not de._number(age_ms) or not 0 <= age_ms < 500):
+    if age_ms is not None and (not de._number(age_ms) or not 0 <= age_ms < limit * 1000):
         facts["camera_fresh"] = False
     if len(world.names) > 1 and status.get("camera") != camera:
         if facts.get("camera_fresh") is True:
@@ -131,14 +146,14 @@ def _camera_facts(facts, camera, status, gate, world):
         facts["camera_fresh"] = False
     age = info.get("age_s")
     if age is not None:
-        if not de._number(age) or not 0 <= age < .5:
+        if not de._number(age) or not 0 <= age < limit:
             facts["camera_fresh"] = False
             return
         age_ms = age * 1000
     else:
         age_ms = info.get("age_ms", info.get("camera_age_ms", age_ms))
     if age_ms is not None:
-        if not de._number(age_ms) or not 0 <= age_ms < 500:
+        if not de._number(age_ms) or not 0 <= age_ms < limit * 1000:
             facts["camera_fresh"] = False
         else:
             facts["camera_age_ms"] = age_ms
@@ -238,13 +253,18 @@ def decide(agent, body, session):
     name, batch, route, temperature, floor = _parse(body, world)
     replay = "telemetry" in body or "jpeg_base64" in body
 
-    preset_name = None
+    profile = None
+    ran = False
+    limit_ms = camera_limit(world) * 1000
 
     def response(**data):
         result = dict(backend=name, review_only=True, motor_access=False,
                       latency_ms=round((time.monotonic()-started)*1000, 3), **data)
-        if preset_name:
-            result.update(preset_name=preset_name, calibrated=True)
+        if ran and not replay:
+            with world.lock:
+                agent.catalog.record_decision(name, batch.camera, result["latency_ms"], spec)
+        if profile:
+            result.update(preset_name=profile, calibrated=True)
         if replay:
             result["measurement_source"] = "replay"
         return result
@@ -260,6 +280,10 @@ def decide(agent, body, session):
         with world.lock:
             if session != agent.session or cancel.is_set():
                 return None, "session_changed"
+            # Use the same view gate as the catalog, even for direct requests.
+            # Recheck after setup, capture and inference in case the view changed.
+            if name in _VISUAL and not agent.catalog.matches_visual_fit(batch.camera):
+                return None, "outside_calibration"
             facts = _facts(agent, batch.camera)
             reason = de._gate(replace(batch, telemetry=facts), False, routing=bool(route))
             if reason:
@@ -279,6 +303,7 @@ def decide(agent, body, session):
         if session != agent.session or cancel.is_set():
             return abstain("session_changed")
         backend = _permission(agent, name, batch.camera)
+        spec = agent.model.copy() if name == "local_logprobs" else None
     facts, reason = snapshot()
     if reason:
         return abstain(reason)
@@ -290,10 +315,6 @@ def decide(agent, body, session):
         if route:
             return abstain("replay_only")
     if name in _VISUAL:
-        # These profiles are fitted only to simulated views. In particular,
-        # a visually similar physical camera is not evidence of calibration.
-        if not agent.flags["simulated"]:
-            return abstain("outside_calibration")
         # Slow imports and inference must never hold the station lock or delay STOP.
         with agent.decision_load_lock:
             if cancel.is_set():
@@ -305,11 +326,7 @@ def decide(agent, body, session):
                 backend = agent.decision_models[name]
                 # SmolVLM2 switches to a distinct FP32 fit on CPU. Report
                 # the effective preset, including on out-of-domain abstentions.
-                actual = getattr(backend, "preset", None)
-                if actual is _PRESETS[name]:
-                    preset_name = name.upper() + "_ROBOT_PRESET"
-                elif name == "vlm" and actual is de.VLM_CPU_ROBOT_PRESET:
-                    preset_name = "VLM_CPU_ROBOT_PRESET"
+                profile = preset_name(name, backend)
             except (ImportError, OSError, RuntimeError, AttributeError, ValueError):
                 name = "predicate"
         # Cold model setup can outlast the original telemetry sample.
@@ -329,13 +346,13 @@ def decide(agent, body, session):
             if type(stamp) is not int or not isinstance(jpeg, bytes) or not jpeg.startswith(b"\xff\xd8"):
                 return abstain("missing_image")
             age = (time.monotonic_ns() - stamp) / 1e6
-            if not 0 <= age < 500:
+            if not 0 <= age < limit_ms:
                 return abstain("stale")
             facts, reason = snapshot()
             if reason:
                 return abstain(reason)
             age = (time.monotonic_ns() - stamp) / 1e6
-            if not 0 <= age < 500:
+            if not 0 <= age < limit_ms:
                 return abstain("stale")
             facts.update(camera_age_ms=age, camera_fresh=True)
             batch = replace(batch, jpeg_bytes=jpeg)
@@ -360,10 +377,13 @@ def decide(agent, body, session):
                 elif re.match(r"(?:(?:left|right)_)?clearance_mm\b", question):
                     row["reason"] = "clearance_unavailable"
         result = dict(results=rows)
+    # Only count a completed call to the backend that really ran. A preflight
+    # veto or an optional backend falling back must not look like visual inference.
+    ran = True
     if name != "predicate":
         _, reason = snapshot()
         if reason:
             return abstain(reason)
-        if not replay and time.monotonic_ns()-stamp >= 500_000_000:
+        if not replay and time.monotonic_ns()-stamp >= limit_ms * 1_000_000:
             return abstain("stale")
     return abstain("session_changed") if cancel.is_set() else response(**result)

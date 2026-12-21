@@ -305,7 +305,7 @@ image or depth frame that leaves this computer has faces blurred first, as a bes
 history. If the blur cannot run, nothing is sent, and the robot can still see and stop. `privacy: {face_blur: false}` in
 `robot.yaml` sends frames for motion unblurred and keeps history images and depth on this computer (task records are still
 uploaded). A policy run with a remote provider sends blurred frames to that provider, after you agree; see
-[Run your own policy](#run-your-own-policy) and [Run a DreamLabs policy](#run-a-dreamlabs-policy).
+[Run your own policy](#run-your-own-policy) and [Run a Dream Labs policy](#run-a-dream-policy).
 
 **One exception, for now: a humanoid's head frame is not blurred yet.** On a humanoid profile (`booster_k1`,
 `galaxea_r1`), the head camera frame that each move sends to the hosted API goes as it is, and `GET /v1/cameras/head.jpg`
@@ -776,75 +776,80 @@ kept in `policy-consent.json` in the Roborun home, never in `robot.yaml`); `--ye
 `roborun policy consent` lists what you agreed to, `--revoke PROVIDER[:MODEL]` forgets it. Frames sent to a remote provider
 are face-blurred (unless `privacy: {face_blur: false}`); if the blur cannot run, nothing is sent and after 3 s the run ends.
 
-### Run a DreamLabs policy
+### Run a Dream policy
 
-[DreamLabs](https://platform.dreamlabs.ai) makes Dream-1, a robot policy model, and publishes its Python client,
-[`dreamlabs-client`](https://pypi.org/project/dreamlabs-client/) (Apache-2.0). With the `dreamlabs` provider, Roborun runs
-a DreamLabs model as a policy on your arms. The model chooses the motion. Roborun keeps everything this section describes:
+Use the `dream` extra for policies or `dream-data` for datasets. When upgrading,
+replace the earlier vendor-named extras in your install command. Existing client
+credentials, model IDs and saved fine-tune metadata still work. The original
+provider identifier and CLI subcommand remain accepted. Review the destination
+before granting fresh consent.
+
+Dream Labs makes Dream-1, a robot policy model, and publishes its Python client,
+[`dreamlabs_client`](https://pypi.org/project/dreamlabs_client/) (Apache-2.0). With the `dream` provider, Roborun runs
+a Dream Labs model as a policy on your arms. The model chooses the motion. Roborun keeps everything this section describes:
 the limits and holds above, Stop, and the task record, recording, dataset episode and timing of each run. For your
-DreamLabs account, keys, models and terms, see DreamLabs' own documentation.
+Dream Labs account, keys, models and terms, see Dream Labs' own documentation.
 
 ```sh
-pip install 'roborun-sdk[dreamlabs]'           # DreamLabs' client, plus numpy and OpenCV for the face blur
-# set up your DreamLabs credentials as DreamLabs documents them: DREAM_API_KEY (and the DREAM_*_URL variables),
-# or the file ~/.dreamlabs/credentials ($DREAM_CREDENTIALS names another)
-roborun policy check --provider dreamlabs                                   # local check (defaults to dreamlabs/dream-1-beta; sends nothing)
-roborun policy run --provider dreamlabs --shadow --prompt "fold the towel"
-roborun policy run --provider dreamlabs --prompt "fold the towel" --seconds 60
+pip install 'roborun-sdk[dream]'           # Dream Labs' client, plus numpy and OpenCV for the face blur
+# set up your Dream Labs credentials as Dream Labs documents them: DREAM_API_KEY (and the DREAM_*_URL variables),
+# or the client credentials file ($DREAM_CREDENTIALS names another)
+roborun policy check --provider dream                                   # local check (defaults to dream-1-beta; sends nothing)
+roborun policy run --provider dream --shadow --prompt "fold the towel"
+roborun policy run --provider dream --prompt "fold the towel" --seconds 60
 ```
 
-From Python, switch between DreamLabs and Roborun's hosted API on the same `Robot` client:
+From Python, switch between Dream Labs and Roborun's hosted API on the same `Robot` client:
 
 ```python
 from roborun_sdk.client import Robot
 
-robot = Robot().with_policy('dreamlabs', consent=True)   # defaults to dreamlabs/dream-1-beta
+robot = Robot().with_policy('dream', consent=True)   # defaults to dream-1-beta
 task = robot.run('fold the towel', seconds=60)           # or mode='preview' for a shadow run
 
 # Switch back to Roborun's hosted API:
 task = Robot().run('fold the towel')
 ```
 
-You can also call `policy.run('dreamlabs', model='dreamlabs/dream-1-beta', prompt=..., consent=True)` directly;
+You can also call `policy.run('dream', model='dream-1-beta', prompt=..., consent=True)` directly;
 [examples/dreamlabs_policy.py](../examples/dreamlabs_policy.py) has check, shadow and run. Leaving `--model` / `model=`
-empty (or passing `dream-1` / `dream-1-beta`) defaults to `dreamlabs/dream-1-beta`.
+empty (or passing `dream-1` / `dream-1-beta`) defaults to `dream-1-beta`.
 
-**What it runs on.** The base model `dreamlabs/dream-1-beta` runs on two YAM arms with grippers and three cameras: `top`
-(DreamLabs' `overhead`), `left` (`wrist_l`) and `right` (`wrist_r`). It reads both arms' joints, grippers and tool poses, so it
+**What it runs on.** The base model `dream-1-beta` runs on two YAM arms with grippers and three cameras: `top`
+(Dream Labs' `overhead`), `left` (`wrist_l`) and `right` (`wrist_r`). It reads both arms' joints, grippers and tool poses, so it
 needs both arms even with `--arms left`; then only the left arm is leased and moves, and the right arm's rows are dropped. Roborun runs
 it only on arm models whose joint convention (order, signs, zeros, limits, gripper 0 closed .. 1 open) was checked against
-DreamLabs' own YAM configuration (`policy/data/dreamlabs_conventions.json`). Today that is the YAM. Any other robot is refused
+Dream Labs' own YAM configuration (`policy/data/dreamlabs_conventions.json`). Today that is the YAM. Any other robot is refused
 by `check` and `run` before anything is sent. Run `--shadow` once before the first run of a model on real arms.
 
 The tool pose of each arm (`state.<side>_eef_xyz`, the tool point in metres in that arm's base frame, and `_eef_rot6`, the
-first two columns of its rotation) is computed by Roborun from the joint angles, in the tool frame DreamLabs' own IK
-uses for the YAM (0.1347 m along link_6's z axis; `policy/dreamlabs_yam.py`, with DreamLabs' kinematics under Apache-2.0).
+first two columns of its rotation) is computed by Roborun from the joint angles, in the tool frame Dream Labs' own IK
+uses for the YAM (0.1347 m along link_6's z axis; `policy/dreamlabs_yam.py`, with Dream Labs' kinematics under Apache-2.0).
 
-**What goes to DreamLabs, and when.** Only while a DreamLabs run or shadow run is active, after you agree, including while
-the model warms up and before any motion. Roborun sends it to DreamLabs' inference service (`DREAM_GATEWAY_URL`, by default
-`api.dreamlabs.ai`):
+**What goes to Dream Labs, and when.** Only while a Dream Labs run or shadow run is active, after you agree, including while
+the model warms up and before any motion. Roborun sends it to Dream Labs' inference service (`DREAM_GATEWAY_URL` or the gateway printed before consent):
 - the prompt, and the joint angles, grippers and tool poses (where each gripper is and how it is turned, computed from the
   joint angles) of both arms;
 - up to 9 recent frames per camera (top, left, right) at 320x176, face-blurred (unblurred only if you set
   `privacy: {face_blur: false}`; the consent is then asked again and says so). This is about 1.3 MB per request at about one
   request per second, roughly 80 MB per minute;
-- your DreamLabs key, as DreamLabs' client sends it, and an end-of-session call when the run ends. For a fine-tuned
-  `dream-1-ft:...` model, DreamLabs' client also looks up what the model was trained on when the run starts.
+- your Dream Labs key, as Dream Labs' client sends it, and an end-of-session call when the run ends. For a fine-tuned
+  `dream-1-ft:...` model, Dream Labs' client also looks up what the model was trained on when the run starts.
 
-Nothing else goes to DreamLabs. The run's Roborun task record, recording and dataset episode are not sent to DreamLabs;
+Nothing else goes to Dream Labs. The run's Roborun task record, recording and dataset episode are not sent to Dream Labs;
 like any task's, they go to your Roborun history (see [What is recorded, and where](#what-is-recorded-and-where);
 `roborun up --no-data-sync` keeps them on this computer). The request timing in `log/policy/` never leaves this computer.
 `roborun policy check` sends nothing. A refused or missing consent sends nothing.
 
 **Consent.** On a terminal, `roborun policy run` shows that list and asks once per model; `--yes` agrees for one run only,
 and `consent=True` does the same in Python. `roborun policy consent` lists what you agreed to;
-`roborun policy consent --revoke dreamlabs` forgets it.
+`roborun policy consent --revoke dream` forgets it.
 
-**DreamLabs' client, as Roborun sets it up.** Roborun creates `dream.DreamClient()` with no arguments, so the client finds
-your credentials in DreamLabs' own order. Roborun never reads, stores or prints the key; `check` names only where the key
+**Dream Labs' client, as Roborun sets it up.** Roborun creates `dream.DreamClient()` with no arguments, so the client finds
+your credentials in Dream Labs' own order. Roborun never reads, stores or prints the key; `check` names only where the key
 will come from. With no key at all (no `DREAM_API_KEY` and no credentials file), `check` and `run` refuse and nothing is
-sent. The embodiment is passed to the client, so it does not look the model up before the run. DreamLabs' client
-also has a recorder that streams each observation to DreamLabs. Roborun turns it off unless you pass
+sent. The embodiment is passed to the client, so it does not look the model up before the run. Dream Labs' client
+also has a recorder that streams each observation to Dream Labs. Roborun turns it off unless you pass
 `--option record=true` (the consent text then says so). The setting it uses, `_record`, is internal to the client, and
 Roborun will not start a run if a client version refuses it. The client's log goes to `log/policy/<id>/provider/` unless you
 set `DREAM_LOG` or `DREAM_LOG_DIR`. When the client asks a person to check what the model sees (`python -m dream.check`),
@@ -853,48 +858,48 @@ Roborun shows that notice once per run.
 Options (`--option k=v`): `timeout_ms` (10000), `obs_window` (9), `obs_fps` (5), `action_hz` (30), `execution_horizon`
 (30), `sync_above_ms` (3000), `frame_size` (320x176), `record` (false), `embodiment` (a fine-tune's `embodiment.json`, below).
 
-**Pacing.** DreamLabs' client decides when to ask for the next chunk. While the median of the last five round trips stays
+**Pacing.** Dream Labs' client decides when to ask for the next chunk. While the median of the last five round trips stays
 under `sync_above_ms` it asks early, so the next chunk lands as `execution_horizon` rows of the current one have run, and
 the arms move without a break. Above it, the client plays each chunk to the end and only then asks again, so the arms
 hold for a round trip after every chunk. The client's own default is 700 ms; a warm dream-1-beta round trip over the
 internet was measured at about 0.6 s (median) and 1.0 s (p90), so Roborun passes 3000 ms. Set it lower if your link is
 slow and you would rather the arms stop and go than run on an older plan.
 
-**How DreamLabs' answers are handled.** The model's rows (30 per second, 48 per answer, already smoothed by DreamLabs'
-client) are played through every Roborun limit above. While DreamLabs warms a model up (`pool_warming`), nothing is leased and
+**How Dream Labs' answers are handled.** The model's rows (30 per second, 48 per answer, already smoothed by Dream Labs'
+client) are played through every Roborun limit above. While Dream Labs warms a model up (`pool_warming`), nothing is leased and
 the run waits up to `--wait-ready` (2 minutes by default, at most 30; a cold start can take longer), and the 60 s
-start-motion rule applies. A rate limit or a busy service is retried after the wait DreamLabs gives; the arms hold
+start-motion rule applies. A rate limit or a busy service is retried after the wait Dream Labs gives; the arms hold
 meanwhile. A model failure is retried three times in a row, then the run fails. A refused key or request fails the run with
-DreamLabs' reason. A session DreamLabs restarted ends the run as `stopped` (`provider_session_restarted`); run it again.
+Dream Labs' reason. A session Dream Labs restarted ends the run as `stopped` (`provider_session_restarted`); run it again.
 `log/policy/<id>/requests.jsonl` keeps each request's round trip, the model's own time and the sizes, on this computer only.
 
-**Fine-tune on your own episodes (optional).** The episodes Roborun records can be exported in the dataset format DreamLabs
-accepts, uploaded to your own DreamLabs account and used to fine-tune a model that you then run through Roborun. Each step
+**Fine-tune on your own episodes (optional).** The episodes Roborun records can be exported in the dataset format Dream Labs
+accepts, uploaded to your own Dream Labs account and used to fine-tune a model that you then run through Roborun. Each step
 runs only when you ask for it:
 
 ```sh
-pip install 'roborun-sdk[dreamlabs-data]'
-roborun dreamlabs export --episodes last:20             # writes a folder; sends nothing
-roborun dreamlabs upload ~/.config/roborun/dreamlabs/exports/<time> --name towels-v1   # shows what and where, then asks
-roborun dreamlabs finetune --dataset ds_... --suffix towels                             # asks, then queues the job (--steps, --lr, --use-eef, --resume-from)
-roborun dreamlabs status ftj_...                                                         # once ready: the model's id
-roborun dreamlabs models --sync                                                          # list your DreamLabs models and sync fine-tune embodiments locally
-roborun dreamlabs datasets                                                               # list datasets in your DreamLabs account
-roborun policy run --provider dreamlabs --model dream-1-ft:... --prompt "fold the towel"
+pip install 'roborun-sdk[dream-data]'
+roborun dream export --episodes last:20             # writes a folder; sends nothing
+roborun dream upload ~/.config/roborun/dream/exports/<time> --name towels-v1   # shows what and where, then asks
+roborun dream finetune --dataset ds_... --suffix towels                             # asks, then queues the job (--steps, --lr, --use-eef, --resume-from)
+roborun dream status ftj_...                                                         # once ready: the model's id
+roborun dream models --sync                                                          # list your Dream Labs models and sync fine-tune embodiments locally
+roborun dream datasets                                                               # list datasets in your Dream Labs account
+roborun policy run --provider dream --model dream-1-ft:... --prompt "fold the towel"
 ```
 
 - `export` reads this robot's dataset and writes `dataset/<session>/` (LeRobot v2.1 with `observation.state` and `action`
-  only: joints in radians, each gripper as an open fraction), `embodiment.json` (the parts and camera roles DreamLabs reads,
-  and the arms they came from) and `validation.json`. It checks the result with DreamLabs' own offline check
+  only: joints in radians, each gripper as an open fraction), `embodiment.json` (the parts and camera roles Dream Labs reads,
+  and the arms they came from) and `validation.json`. It checks the result with Dream Labs' own offline check
   (`dream.datasets` `validate_dataset`) and exits non-zero when that fails. Every video is face-blurred first. An episode whose
   video cannot be blurred is left out and listed, and so is an episode shorter than 1.6 s.
-- `upload` sends the export's `dataset/` folder to the DreamLabs data service your credentials name, after showing its size,
-  episodes and cameras. `--yes` skips the question. Uploads and jobs are listed in `dreamlabs-uploads.jsonl` in the Roborun
+- `upload` sends the export's `dataset/` folder to the Dream Labs data service your credentials name, after showing its size,
+  episodes and cameras. `--yes` skips the question. Uploads and jobs are listed in the upload log in the Roborun
   home (on this computer only).
 - `status` shows a job or a dataset. Once a fine-tune is ready, Roborun remembers which arms it was trained on, so
   `--model dream-1-ft:...` runs on those arms. On another computer (or for fine-tunes trained outside Roborun), run
-  `roborun dreamlabs models --sync` or pass `--option embodiment=<export>/embodiment.json`.
-- `models` and `datasets` list the models and uploaded datasets in your DreamLabs account (`--json` for scripts).
+  `roborun dream models --sync` or pass `--option embodiment=<export>/embodiment.json`.
+- `models` and `datasets` list the models and uploaded datasets in your Dream Labs account (`--json` for scripts).
 
 ## Arm profile from a URDF
 

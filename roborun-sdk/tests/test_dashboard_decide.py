@@ -24,9 +24,11 @@ STRICT = "application/vnd.roborun.decision+json"
 
 
 class Fixture:
-    profile = "fixture"
+    profile = "mujoco_arm"
+    stock_arm_view = True
+    cameras = {"front": "front", "top": "top", "right": "right"}
     kind = "arm"
-    names = ["top", "right"]
+    names = ["top", "right", "front"]
     source = "fixture"
     tools = {"lift_left": {"parameters": {"mm": ["mm", -95, 95]}}}
 
@@ -35,7 +37,8 @@ class Fixture:
         self.frames = []
         self.calls = []
         self.status = dict(ok=True, ready=True, moving=False,
-                           cameras={"top": dict(state="streaming", age_s=.1)},
+                           cameras={"top": dict(state="streaming", age_s=.1),
+                                    "front": dict(state="streaming", age_s=.1)},
                            telemetry=dict(clearance_mm=20, charge_pct=96))
         self.age = 0
 
@@ -86,7 +89,7 @@ def station(tmp_path):
 
 
 def consent(station, backend="clip"):
-    station.request(dict(cameras=["top"], simulated=True, decision_backend=backend,
+    station.request(dict(cameras=["front"], simulated=True, decision_backend=backend,
                          data=["jpeg", "instruction", "queries"]), path="agent/consent")
 
 
@@ -206,7 +209,7 @@ def test_unavailable_optional_backend(station, monkeypatch):
         raise ImportError
     monkeypatch.setitem(adapter._VISUAL, "vlm", absent)
     consent(station, "vlm")
-    result = station.request(dict(BODY, camera="top", backend="vlm"))[0]
+    result = station.request(dict(BODY, camera="front", backend="vlm"))[0]
     assert result["backend"] == "predicate" and result["results"]["ready"]["value"]
     assert "calibrated" not in result and "preset_name" not in result
     assert not station.world.frames
@@ -224,14 +227,14 @@ def test_routing_intersection_and_pre_post_gates(station):
     consent(station)
     peer = station.agent.decision_models["clip"] = Peer()
     peer.block = False
-    request = dict(camera="top", backend="clip", route=dict(
+    request = dict(camera="front", backend="clip", route=dict(
         robot="arm", tools=["lift_up","open_gripper"], goal="lift"))
     candidate = station.request(request, Accept=STRICT)[0]["candidate"]
     assert candidate["choice"] == "lift_up" and not candidate["abstain"]
     peer.block = True
     assert station.request(request)[0]["candidate"]["abstain"]
     assert station.request(request)[0]["candidate"]["abstain"]
-    assert station.world.frames == ["top","top"] and not station.world.calls
+    assert station.world.frames == ["front","front"] and not station.world.calls
     station.world.status["ready"] = True
     station.world.age = 500_000_001
     assert station.request(request)[0]["candidate"]["reason"] == "stale"
@@ -248,7 +251,7 @@ def test_stop_during_inference(station):
 
     consent(station)
     station.agent.decision_models["clip"] = Peer()
-    request = dict(camera="top", backend="clip", queries=[READY])
+    request = dict(camera="front", backend="clip", queries=[READY])
     with ThreadPoolExecutor(1) as pool:
         pending = pool.submit(station.request, request)
         assert entered.wait(2)
@@ -359,7 +362,7 @@ def test_predicate_does_not_borrow_other_camera_age(station):
 
 def _review_request(name):
     de = adapter.de
-    return dict(backend=name, camera="top", queries=[
+    return dict(backend=name, camera="front", queries=[
         dict(type="choice" if isinstance(q, de.ChoiceQuery) else "bool", **asdict(q))
         for q in de.robot_review_queries("arm")])
 
@@ -394,7 +397,7 @@ def test_calibrated_visual_contract(station, monkeypatch, name, effective):
     assert headers["X-RoboRun-Measurement-Source"] == "fixture"
     assert float(headers["X-RoboRun-Decision-Latency-Ms"]) >= 0
     assert loads == [dict(local_files_only=True, preset=getattr(de, name.upper()+"_ROBOT_PRESET"))]
-    assert forwards == ["top", "top"]
+    assert forwards == ["front", "front"]
     if name == "vlm":
         assert not normal["results"]["obstacle"]["abstain"]
     changed = station.request(dict(body, queries=body["queries"][::-1]))[0]
@@ -430,8 +433,23 @@ def test_calibrated_cover_rejected_before_encoding(station, monkeypatch, name):
 def test_simulator_calibration_never_authenticates_physical_view(station, monkeypatch):
     monkeypatch.setitem(station.agent.flags, "simulated", False)
     station.world.status["motion_gate"] = {"calibrated": True}
-    station.request(dict(cameras=["top"], simulated=False, decision_backend="clip",
+    station.request(dict(cameras=["front"], simulated=False, decision_backend="clip",
                          data=["jpeg", "instruction", "queries"]), path="agent/consent")
     result = station.request(_review_request("clip"))[0]
     assert "calibrated" not in result and not station.world.frames
     assert all(r["abstain"] and r["reason"] == "outside_calibration" for r in result["results"].values())
+
+
+@pytest.mark.parametrize("profile,kind,source", [
+    ("mujoco_rover", "rover", "front"), ("lab_slide", "arm", "front"),
+    ("rail", "arm", "front"), ("mujoco_arm", "arm", "wrist")])
+@pytest.mark.parametrize("backend", ["clip", "vlm"])
+def test_off_domain_never_loads_or_captures(station, monkeypatch, profile, kind, source, backend):
+    station.world.profile, station.world.kind = profile, kind
+    station.world.cameras = {"front": source}
+    monkeypatch.setitem(adapter._VISUAL, backend, lambda **kw: pytest.fail("unexpected model load"))
+    consent(station, backend)
+    result = station.request(_review_request(backend))[0]
+    assert all(r["abstain"] and r["reason"] == "outside_calibration" for r in result["results"].values())
+    assert not station.world.frames and not station.world.calls
+    assert station.request(BODY)[0]["results"]["ready"]["value"] is True

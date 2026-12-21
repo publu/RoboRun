@@ -536,7 +536,7 @@ def test_a_real_camera_s_run_joins_the_dataset(rig):
 def test_the_policy_package_imports_with_the_standard_library_only():
     import subprocess
     code = ('import sys; import roborun_sdk.policy, roborun_sdk.policy.cli, roborun_sdk.policy.runner, '
-            'roborun_sdk.policy.builtin, roborun_sdk.policy.consent, roborun_sdk.policy.dreamlabs, '
+            'roborun_sdk.policy.builtin, roborun_sdk.policy.consent, roborun_sdk.policy.dream_client, '
             'roborun_sdk.policy.dreamlabs_data; '
             'heavy = [m for m in ("numpy", "cv2", "mujoco", "pyarrow", "dream", "boto3") if m in sys.modules]; print(heavy); '
             'sys.exit(1 if heavy else 0)')

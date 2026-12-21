@@ -1,4 +1,4 @@
-"""Tests for unified Robot provider switching and DreamLabs API compatibility upgrades."""
+"""Tests for unified Robot provider switching and Dream Labs API compatibility upgrades."""
 import json
 import os
 import time
@@ -11,7 +11,7 @@ from test_policy_runner import HOME_Q, Rig
 
 from roborun_sdk import cli
 from roborun_sdk.client import Robot, RobotError
-from roborun_sdk.policy import Chunk, Needs, Provider, dreamlabs as dl, dreamlabs_data as dd, runner as runner_mod
+from roborun_sdk.policy import Chunk, Needs, Provider, dream_client as dl, dreamlabs_data as dd, runner as runner_mod
 from roborun_sdk.policy import cli as policy_cli
 from roborun_sdk.policy.provider import ArmInfo, RunSpec
 from roborun_sdk.policy.station import Cameras
@@ -75,7 +75,7 @@ def test_robot_policy_refusals_and_non_loopback_raise_robot_error(rig):
     assert exc2.value.status == 400 and exc2.value.code == 'policy_refused'
 
 
-# ---- DreamLabs provider ergonomics & fixes (no dreamlabs-client required) --------------------------------------------
+# ---- Dream Labs provider ergonomics & fixes (no dreamlabs_client required) --------------------------------------------
 def _spec(model=None):
     arms = (
         ArmInfo(side='left', model='yam', semantics=None, joints=6, limits_rad=(), gripper=True, home_rad=tuple(HOME_Q), jaw_range=(0.0, 1.0)),
@@ -88,7 +88,7 @@ def test_dreamlabs_default_model_and_aliases(monkeypatch):
     monkeypatch.setattr(dl, 'installed', lambda: True)
     monkeypatch.setattr(dl, 'client_version', lambda: '1.1.7')
     monkeypatch.setenv('DREAM_API_KEY', 'dl_test_key')
-    for raw in (None, '', 'dream-1', 'dream-1-beta', 'dreamlabs/dream-1-beta'):
+    for raw in (None, '', 'dream-1', 'dream-1-beta', dl.BASE_MODEL):
         prov = dl.DreamLabsProvider()
         needs = prov.needs(_spec(raw))
         assert prov.model == dl.BASE_MODEL and needs.remote is True
@@ -113,7 +113,7 @@ def test_dreamlabs_restores_dream_log_dir_on_close(tmp_path, monkeypatch):
     monkeypatch.setattr(dl, 'client_version', lambda: '1.1.7')
     monkeypatch.setattr('roborun_sdk._optional.require', lambda mod, extra: fake_mod)
     prov.start(RunSpec(prompt='p', arms=(), cameras=(), model=dl.BASE_MODEL, options={}, robot='r', log_dir=str(tmp_path)))
-    assert os.environ.get('DREAM_LOG_DIR') == str(tmp_path / 'dreamlabs-log')
+    assert os.environ.get('DREAM_LOG_DIR') == str(tmp_path / 'dream-log')
     prov.close()
     assert 'DREAM_LOG_DIR' not in os.environ
 
@@ -201,7 +201,7 @@ def test_cli_help_lists_policy_and_dreamlabs(capsys):
     with pytest.raises(SystemExit):
         cli.main(['--help'])
     out = capsys.readouterr().out
-    assert 'policy' in out and 'dreamlabs' in out
+    assert 'policy' in out and 'dream' in out
 
 
 def test_jaw_range_knows_catalog_arms_and_still_refuses_unknown():
@@ -218,7 +218,7 @@ def test_dreamlabs_models_sync_and_datasets_commands(home, monkeypatch):
     class FakeDreamClient:
         def get_models(self):
             return [
-                {'id': 'dreamlabs/dream-1-beta', 'embodiment': 'yam', 'cameras': ['overhead', 'wrist_l', 'wrist_r'], 'servable': True},
+                {'id': dl.BASE_MODEL, 'embodiment': 'yam', 'cameras': ['overhead', 'wrist_l', 'wrist_r'], 'servable': True},
                 {'id': 'dream-1-ft:sync-test', 'embodiment': 'me/roborun-abc', 'cameras': ['overhead'], 'servable': True,
                  'embodiment_config': None},
             ]
@@ -250,11 +250,28 @@ def test_robot_runs_dreamlabs_end_to_end_when_client_present(rig, home, monkeypa
         monkeypatch.setenv(k, v)
     monkeypatch.delenv('DREAM_LOG_DIR', raising=False)
     try:
-        robot = Robot().with_policy('dreamlabs', consent=True, seconds=1.5, **rig.kw())
+        robot = Robot().with_policy('dream', consent=True, seconds=1.5, **rig.kw())
         info = robot.check_policy()
-        assert info['ok'] and info['model'] == 'dreamlabs/dream-1-beta'
+        assert info['ok'] and info['model'] == dl.BASE_MODEL
         task = robot.run('fold the towel')
-        assert task['status'] == 'done' and task['provider'] == 'dreamlabs'
-        assert task['model'] == 'dreamlabs:dreamlabs/dream-1-beta' and task['moves'] >= 1
+        assert task['status'] == 'done' and task['provider'] == 'dream'
+        assert task['model'] == f'dream:{dl.BASE_MODEL}' and task['moves'] >= 1
     finally:
         fake.close()
+
+
+def test_earlier_policy_identifiers_and_revocation(monkeypatch, capsys):
+    import importlib
+    from roborun_sdk.policy import consent, registry
+    old = dl.NAMESPACE
+    assert importlib.import_module("roborun_sdk.policy." + old) is dl
+    assert registry.resolve(old) is registry.resolve("dream")
+    with pytest.raises(SystemExit) as result:
+        cli.main([old, "--help"])
+    assert result.value.code == 0 and "export" in capsys.readouterr().out
+    store = {old+":a": {}, "dream:a": {}, "dream:b": {}, "other:a": {}}
+    monkeypatch.setattr(consent, "_load", lambda: store)
+    monkeypatch.setattr(consent, "_save", lambda value: None)
+    assert set(consent.revoke("dream:a")) == {old+":a", "dream:a"}
+    assert consent.revoke(old) == ["dream:b"]
+    assert store == {"other:a": {}}

@@ -80,5 +80,5 @@ def test_my_policy_sways_the_wrist_on_the_station(tmp_path, monkeypatch):
 
 
 def test_dreamlabs_policy_imports_with_the_standard_library_only():
-    example = load('dreamlabs_policy')                    # running it needs the extra, a DreamLabs key and arms
-    assert example.MODEL == 'dreamlabs/dream-1-beta' and callable(example.main)
+    example = load('dreamlabs_policy')                    # running it needs the extra, a Dream Labs key and arms
+    assert example.MODEL == 'dream-1-beta' and callable(example.main)

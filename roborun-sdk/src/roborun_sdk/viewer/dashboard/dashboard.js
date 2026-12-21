@@ -1,5 +1,5 @@
 'use strict';
-const UI_VERSION="0.1.14";
+const UI_VERSION="0.1.15";
 function refreshAssets(){
   if(getComputedStyle(document.documentElement).getPropertyValue('--ui').trim().replace(/["']/g,'')===UI_VERSION)return false;
   const url=new URL(location.href),key='roborun.ui.'+UI_VERSION;
@@ -23,10 +23,29 @@ let contact=null, frameAge=0, stopping=false, dispatching=false, actionEpoch=0;
 const terminal=r=>r?.active===false||['done','stopped','failed'].includes(r?.task_state);
 const activeRun=r=>r?.state==='executing'||r?.state==='running';
 const agentStation=c=>c?.simulated===true||c?.simulated===false&&c.agent_review===true;
-const isCodex=()=>$('protocol').value==='codex';
+const isCodex=()=>config().protocol==='codex';
 const defaultModelId='gpt-6.3-astra';
-const modelDisplay=id=>id===defaultModelId?'GPT-6.3 Astra':id===offlineModel?'Qwen3-VL-2B':id;
-let verified='', modelChoice='codex', statusEpoch=0;
+function modelDisplay(id){
+  if(id===defaultModelId)return 'GPT-6.3 Astra';
+  if(id===offlineModel||/^qwen3-vl-2b$/i.test(id))return 'Qwen3-VL-2B';
+  return id;
+}
+function formatLatency(ms,millisecondsOnly=false){
+  if(!Number.isFinite(ms)||ms<0)return '—';
+  if(ms>=1000&&!millisecondsOnly)return (ms/1000).toFixed(1)+' s';
+  if(ms>0&&ms<.01)return '<0.01 ms';
+  return +ms.toFixed(ms<1?2:ms<20?1:0)+' ms';
+}
+function catalogState(state){
+  const labels={
+    in_use:'In use',active:'Active',verified:'Verified',not_checked:'Not checked',
+    key_not_set:'Key not set',not_detected:'Not detected',not_installed:'Not installed',
+    needs_consent:'Needs consent',not_activated:'Not activated',train_from_runs:'Train from runs',
+    connect_endpoint:'Connect endpoint',connected_not_activated:'Connected · not activated',unavailable:'Unavailable'
+  };
+  return Object.hasOwn(labels,state)?labels[state]:'Unknown state';
+}
+let verified='', statusEpoch=0;
 let stopSnapshot=null,loopComplete=false,unavailableChoice='';
 const requestFacts=new Map();
 function provenance(r){
@@ -35,10 +54,10 @@ function provenance(r){
   const seconds=r.elapsed_s??r.latency_s??r.timing?.total_s??(r.latency_ms!=null?r.latency_ms/1000:info?.elapsed);
   const camera=r.camera||info?.camera;
   write('provenance',[modelDisplay(model)|| (r.parent_id?'Human correction':r.plan?'Station plan':''),
-    Number.isFinite(seconds)?seconds.toFixed(1)+' s':'',
+    Number.isFinite(seconds)?formatLatency(seconds*1000):'',
     camera?(model?'1 image, ':'')+titleCase(camera):''].filter(Boolean).join(' · '));
 }
-let readinessGaps=0,critical=false,stopShown=false,stopFailure='',poseTime=0,planDuration=1,savedModel='';
+let readinessGaps=0,critical=false,stopShown=false,stopFailure='',poseTime=0,planDuration=1;
 const trail=[],checkedModels=new Map();
 let describeDraft=null,retry=null,drops=0,draftStation='',evalData=null,comparison=null,editNumber=0;
 function draft(save){
@@ -85,20 +104,11 @@ function anchor(){
 }
 new ResizeObserver(([e])=>$('stage').style.setProperty('--tools-w',e.target.offsetWidth+'px')).observe(document.querySelector('.tool-row'));
 function scrollCue(el){
-  if(el.id==='hubScroll'&&el.clientHeight){
-    const box=el.getBoundingClientRect(),heading=$('localPresets').querySelector('small').getBoundingClientRect();
-    for(const item of el.querySelectorAll('#settings label,#saveModel,#httpNote,#localPresets>.row,#detectModels,.model-row')){
-      const r=item.getBoundingClientRect();
-      const top=item.closest('#localPresets')?Math.max(heading.bottom,box.top):box.top;
-      item.toggleAttribute('data-clipped',r.height>0&&r.height<box.bottom-top&&
-        r.bottom>top&&r.top<box.bottom&&(r.top<top-.5||r.bottom>box.bottom+.5));
-    }
-  }
   el.classList.toggle('has-start',el.scrollTop>4);
   el.classList.toggle('has-more',el.scrollHeight-el.clientHeight-el.scrollTop>4);
 }
 const cues=new ResizeObserver(entries=>entries.forEach(e=>scrollCue(e.target)));
-for(const el of document.querySelectorAll('#cardScroll,.dialog-body,.history-detail,#runs,#pose,#hubScroll,#skillScroll')){
+for(const el of document.querySelectorAll('#cardScroll,.dialog-body,.history-detail,#runs,#pose,#quickModels,#skillScroll')){
   el.addEventListener('scroll',()=>scrollCue(el),{passive:true});
   cues.observe(el);
   new MutationObserver(()=>scrollCue(el)).observe(el,{childList:true,subtree:true});
@@ -106,18 +116,25 @@ for(const el of document.querySelectorAll('#cardScroll,.dialog-body,.history-det
 window.addEventListener('resize',anchor);
 new ResizeObserver(anchor).observe($('model'));
 new ResizeObserver(([entry])=>$('stage').style.setProperty('--status-h',entry.target.offsetHeight+'px')).observe(document.querySelector('.status-stack'));
-function resizeInput(){
+function inputFade(){
   const field=$('instruction');
-  const width=field.clientWidth;
-  field.style.height='34px';
-  field.placeholder=width<370?'Ask or instruct…':'Ask about the view or tell the robot what to do…';
-  field.style.height=(field.value?Math.min(130,field.scrollHeight):34)+'px';
-  const multi=field.offsetHeight>34;
-  $('task').classList.toggle('multiline',multi);
-  document.body.style.setProperty('--grow',Math.max(0,field.offsetHeight-34)+'px');
-  field.classList.toggle('scrolling',field.scrollHeight>field.clientHeight);
-  anchor();
+  field.classList.toggle('has-start',field.scrollTop>0);
+  field.classList.toggle('has-more',field.scrollTop+field.clientHeight<field.scrollHeight-1);
 }
+function resizeInput(){
+  const field=$('instruction'),task=$('task'),scroll=field.scrollTop;
+  // Measure the inline layout first so a reflow cannot flip the two layouts back and forth.
+  task.classList.remove('multiline');
+  field.style.height='34px';
+  field.placeholder=field.clientWidth<370?'Ask or instruct…':'Ask about the view or tell the robot what to do…';
+  const baseHeight=task.offsetHeight;
+  if(field.value&&field.scrollHeight>34)task.classList.add('multiline');
+  field.style.height=(field.value?Math.min(130,field.scrollHeight):34)+'px';
+  field.scrollTop=scroll;
+  document.body.style.setProperty('--grow',Math.max(0,task.offsetHeight-baseHeight)+'px');
+  inputFade();anchor();
+}
+$('instruction').addEventListener('scroll',inputFade,{passive:true});
 $('instruction').oninput=()=>{describeDraft=null;editNumber++;cancelRetry();draft(true);resizeInput();controls()};
 window.visualViewport?.addEventListener('resize',resizeInput);
 window.addEventListener('resize',resizeInput);resizeInput();
@@ -126,7 +143,7 @@ let inputWidth=0;
 new ResizeObserver(([entry])=>{
   if(entry.contentRect.width!==inputWidth){inputWidth=entry.contentRect.width;resizeInput()}
 }).observe($('instruction'));
-$('caption').onclick=()=>{if(retry?.until)return;if(!modelReady){if(live&&!savedModel&&!$('astraModel').disabled)pickModel(specFor('codex'));else $('model').click();return}controls();$('consent').focus()};
+$('caption').onclick=()=>{if(retry?.until)return;if(!modelReady){if(live)checkRecommended();else $('model').click();return}controls();$('consent').focus()};
 $('retryStop').onclick=$('composerStop').onclick=()=>$('stop').click();
 let warning='', dismissed='', errorText='', lost=false;
 const node=(tag,text='',className='')=>{
@@ -143,7 +160,7 @@ function panel(id,open){
   if(id==='actions'&&open===$('actions').hidden){resetFastCheck();if(open)anchor()}
   show(id,open);
   if(id==='config'){
-    if(open){editingID=false;anchor();$('hubScroll').scrollTop=0;if(live&&!evalData)loadEvals()}
+    if(open){anchor();$('quickModels').scrollTop=0;renderQuick();if(live)loadCatalog()}
     updateSharing();
   }
   $(id==='config'?'model':'actionsOpen').setAttribute('aria-expanded',String(open));
@@ -182,7 +199,7 @@ function openDialog(id){
   if(dialog.open)return;
   const previous=document.querySelector('dialog[open]');
   if(id==='historyDialog'&&previous?.id!=='evals')show('backEvals',false);
-  if(!previous)returnFocus=document.activeElement;
+  if(!previous)returnFocus=id==='models'?$('model'):document.activeElement;
   previous?.close();
   if(id==='telemetry'){
     const gate=caps?.motion_gate;
@@ -201,7 +218,7 @@ function openDialog(id){
 }
 for(const dialog of document.querySelectorAll('dialog')){
   const nav=node('nav','','dialog-tabs');nav.setAttribute('aria-label','Workspace');
-  for(const [name,key] of [['Diagnostics','telemetry'],['Evals','evals'],['History','history'],['Operator','operator']]){
+  for(const [name,key] of [['Diagnostics','telemetry'],['Evals','evals'],['History','history'],['Models','models'],['Operator','operator']]){
     const b=node('button',name);
     b.dataset.open=key+'Open';
     if(dialog.id===(key==='history'?'historyDialog':key))b.setAttribute('aria-current','page');
@@ -209,7 +226,7 @@ for(const dialog of document.querySelectorAll('dialog')){
   }
   dialog.querySelector('.dialog-heading').append(nav);
   dialog.addEventListener('close',()=>{
-    if(!document.querySelector('dialog[open]'))(returnFocus?.isConnected&&returnFocus!==document.body?returnFocus:$('robot')).focus({preventScroll:true});
+    if(!document.querySelector('dialog[open]')&&!(dialog.id==='models'&&(!$('actions').hidden||document.activeElement===$('consent'))))(returnFocus?.isConnected&&returnFocus!==document.body?returnFocus:$('robot')).focus({preventScroll:true});
   });
   dialog.addEventListener('focusin',e=>{
     if(e.target.closest('.dialog-body,.history-detail,#runs'))(e.target.closest('#correct label')||e.target).scrollIntoView({block:'nearest'});
@@ -253,7 +270,7 @@ $('actionsOpen').onclick=()=>{
 });
 document.addEventListener('click',event=>{
   if(!event.target.closest('#config,#model,#configure,#caption,#compareOpen,#evalCompare,#anotherModel,#firstLoop,#fastSharing'))panel('config',false);
-  if(!event.target.closest('#actions,#actionsOpen'))panel('actions',false);
+  if(!event.target.closest('#actions,#actionsOpen,[data-action="use_for_fast_check"]'))panel('actions',false);
 });
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&live){
@@ -271,87 +288,777 @@ $('instruction').onfocus=controls;
 $('instruction').onkeydown=e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('task').requestSubmit()}
 };
+// The endpoint editor never doubles as the active model or the sharing grant.
 const offlineEndpoint='http://127.0.0.1:18080/v1/chat/completions';
 const offlineModel='Qwen/Qwen3-VL-2B-Instruct';
-function choice(){
-  return isCodex()?'codex':$('protocol').value==='openai'&&$('endpoint').value===offlineEndpoint&&$('name').value===offlineModel?'local':'http';
-}
-const config=()=>({endpoint:isCodex()?'':$('endpoint').value, model:$('name').value, protocol:$('protocol').value});
+const localUrl=port=>'http://127.0.0.1:'+port+'/v1/chat/completions';
+let selectedSpec=null;
+const config=()=>selectedSpec?{...selectedSpec}:{protocol:'codex',endpoint:'',model:defaultModelId};
 const modelKey=s=>JSON.stringify({protocol:s.protocol,model:s.model,endpoint:s.endpoint||''});
-function specFor(key){
-  const saved=[...checkedModels.values()].reverse().find(m=>m.key===key)?.spec;
-  if(saved)return saved;
-  return key==='codex'?{protocol:'codex',endpoint:'',model:defaultModelId}:
-    {protocol:'openai',endpoint:key==='local'?offlineEndpoint:'',model:key==='local'?offlineModel:''};
-}
-function pickModel(spec){
-  if(!live||busy||moving||stopping||critical||lost)return;
-  if(modelReady&&modelKey(spec)===modelKey(config()))return;
-  $('protocol').value=spec.protocol;$('endpoint').value=spec.endpoint;$('name').value=spec.model;
-  $('settings').oninput();
-  if(spec.protocol!=='codex'&&!spec.endpoint){$('endpoint').focus();return}
-  if(!spec.model){$('name').focus();return}
-  $('settings').requestSubmit();
-}
 function verifiedReply(m,s){
   const modelProvider=m.modelProvider??m.model_provider??m.provider;
   return m.status==='ready'&&(m.selected_model||m.model)===s.model&&
     (!m.protocol||m.protocol===s.protocol)&&(m.endpoint==null||m.endpoint===(s.protocol==='codex'?'':s.endpoint))&&
     (s.protocol!=='codex'||(modelProvider===undefined||modelProvider==='openai')&&m.protocol==='codex'&&m.selected_model===s.model&&m.transport==='stdio');
 }
-for(const [id,key] of [['astraModel','codex'],['localModel','local'],['httpModel','http']]){
-  const b=$(id),wrap=node('div','','model-row');
-  b.replaceWith(wrap);wrap.append(b);
-  b.onclick=()=>{if(!modelReady||choice()!==key)pickModel(specFor(key))};
-  if(key!=='http')wrap.append(checkButton(b,()=>specFor(key)));
+function loopback(endpoint){
+  try{return ['localhost','127.0.0.1','[::1]'].includes(new URL(endpoint).hostname)}catch{return false}
 }
-let editingID=false,modelEpoch=0;
-$('editModel').onclick=()=>{
-  editingID=!editingID;controls();
-  if(editingID)$('name').focus();
-};
-function checkButton(b,getSpec){
-  const test=node('button','Check','check-only');
-  test.setAttribute('aria-label','Check '+getSpec().model+' for comparison');
-  test.onclick=handle(async()=>{
-    if(b.disabled||busy||moving||stopping||critical||!live)return;
-    const spec=getSpec(),epoch=actionEpoch,version=generation;
-    if(!modelReady&&modelKey(spec)===modelKey(config())){pickModel(spec);return}
-    busy=true;controls();write('modelStatus','Checking '+spec.model+'…');
-    try{
-      const m=await post('model/check',spec,40000);
-      if(epoch!==actionEpoch)return;
-      if(!verifiedReply(m,spec))throw Error();
-      syncChecked(m);rememberChecked(spec);write('modelStatus',spec.model+' verified for comparison.');
-    }catch{
-      if(epoch===actionEpoch)write('modelStatus','Unable to check separately. Select this model to save and check it. Switching clears sharing.');
-    }finally{if(version===generation){busy=false;controls()}}
-  });
-  return test;
-}
-const localUrl=port=>'http://127.0.0.1:'+port+'/v1/chat/completions';
-for(const b of document.querySelectorAll('[data-port]'))b.onclick=()=>pickModel({
-  protocol:'openai',endpoint:localUrl(b.dataset.port),model:({11434:'qwen3-vl:2b',8000:offlineModel})[b.dataset.port]||''
-});
-$('detectModels').onclick=async()=>{
-  const version=generation;
-  write('detected','Looking on this computer…');
+function allowedEndpoint(value){
+  if(typeof value!=='string'||value.length>512||!/^https?:\/\/[^?#@\s]+$/i.test(value))return false;
   try{
-    const {servers}=await api('agent/local-models');
-    const rows=[];
-    for(const s of servers){
-      if(!s.reachable||![11434,8000,1234].includes(+s.port)||s.endpoint!==localUrl(s.port)||s.protocol!=='openai')continue;
-      for(const model of s.models){
-        const spec={protocol:s.protocol,endpoint:s.endpoint,model};
-        const row=node('div','','model-row'),b=node('button',model);
-        row.spec=spec;
-        b.append(node('span',({11434:'Ollama',8000:'vLLM',1234:'LM Studio'})[s.port]+' · On this computer'));
-        b.onclick=()=>pickModel(spec);row.append(b,checkButton(b,()=>spec));rows.push(row);
+    const u=new URL(value);
+    return !u.username&&!u.password&&!u.search&&!u.hash&&!value.includes('?')&&
+      !(loopback(value)&&['8080','8120'].includes(u.port))&&
+      (u.protocol==='https:'||u.protocol==='http:'&&loopback(value));
+  }catch{return false}
+}
+function plannerSpec(e){
+  const protocol=e.protocol==='signed_in'||e.family==='codex'?'codex':e.protocol||'openai';
+  const endpoint=protocol==='codex'?'':e.endpoint||(e.legacy&&e.family==='offline'?offlineEndpoint:'');
+  const model=e.model||e.default_model||e.suggested_model;
+  if(!model||!['openai','anthropic','codex'].includes(protocol)||protocol!=='codex'&&!allowedEndpoint(endpoint))return null;
+  return {protocol,endpoint,model};
+}
+function samePlanner(e,spec=selectedSpec){
+  const candidate=plannerSpec(e);
+  return !!candidate&&!!spec&&modelKey(candidate)===modelKey(spec);
+}
+function isPlanner(e){return e.category==='planner'||e.category==='local'}
+function compatibleCamera(e){
+  return !e.cameras?.length||e.cameras.some(c=>(c.id||c)===$('camera').value);
+}
+const categories=['planner','local','fast_check','policy'];
+const categoryLabels=['Vision-language planners','Runs on this computer','Fast checks · review only','Robot policies and fine-tunes'];
+const catalogCache=new Map();
+let catalog=null,summaryTag='',catalogTicket=0,catalogLoading=false,legacyCatalog=false;
+let localEntries=[],section='planner',detailId='',detailFocus,scanPending=false,scanTicket=0;
+let quickSignature='',catalogBusy=false,selectedId='',catalogSelection='',catalogHiddenTicket=0;
+const catalogBody=$('models').querySelector('.dialog-body');
+function resetCatalog(){
+  catalogTicket++;scanTicket++;catalogHiddenTicket++;
+  catalogCache.clear();catalog=null;scanOnLoad=false;summaryTag=selectedId=catalogSelection=quickSignature='';
+  selectedSpec=null;localEntries=[];catalogBusy=scanPending=catalogLoading=legacyCatalog=false;
+  section='planner';closeModelDetails(false);
+  $('quickModels').replaceChildren();$('catalogRows').replaceChildren();$('modelSearch').value='';
+  $('incompatible').open=false;show('incompatible',false);write('catalogStatus','');
+  if($('models').open)$('models').close();
+}
+function summaryEntries(){
+  const rows=[];
+  for(const item of caps?.compatible_models||[]){
+    const f=item.family;
+    const category=item.category||(f==='offline'?'local':'planner');
+    if(!categories.includes(category)||item.compatible===false||item.state==='not_compatible')continue;
+    const model=item.model||item.default_model;
+    const e={...item,category,model,legacy:true,protocol:item.protocol||item.protocols?.[0],
+      id:item.id||'summary:'+f,display_name:item.display_name||modelDisplay(model)||titleCase(f||'Model'),
+      state:item.state||'not_checked'};
+    if(f==='byo'&&!model&&!item.endpoint)e.display_name=item.display_name||'Your GPU endpoint';
+    // Capability actions are tool names, not catalog permissions.
+    e.actions=f==='byo'&&!model?['setup']:['check','use','compare'];
+    rows.push(e);
+  }
+  return rows.concat(localEntries);
+}
+function entries(){return catalog?.entries??summaryEntries()}
+function categoryRows(kind){
+  const rows=entries().filter(e=>e.category===kind);
+  function order(e){
+    if(kind==='policy')return e.kind==='family'?2:e.active?0:1;
+    if(kind==='planner')return e.family==='codex'||e.protocol==='signed_in'?0:e.kind==='custom'||e.id.includes(':custom')?2:1;
+    if(kind==='local')return e.port||e.family!=='offline'?e.state==='not_detected'||!e.model?2:1:0;
+    return 0;
+  }
+  return rows.sort((a,b)=>order(a)-order(b));
+}
+function stationEntries(list){
+  if(!Array.isArray(list))throw Error('Catalog unavailable.');
+  const seen=new Set();
+  return list.filter(e=>{
+    if(!e||typeof e.id!=='string'||!e.id||seen.has(e.id)||!categories.includes(e.category)||e.compatible===false||e.state==='not_compatible')return false;
+    seen.add(e.id);return true;
+  });
+}
+function catalogURL(hidden=false){
+  const query=new URLSearchParams();
+  if($('camera').value)query.set('camera',$('camera').value);
+  if(hidden)query.set('include','hidden');
+  return 'agent/catalog'+(query.size?'?'+query:'');
+}
+async function catalogRead(hidden=false){
+  const ticket=catalogTicket,path=catalogURL(hidden),cached=catalogCache.get(path);
+  const options={etag:cached?.etag};
+  const payload=await api(path,undefined,6000,'GET',options);
+  if(options.unchanged)return cached.payload;
+  if(!payload||payload.schema&&payload.schema!=='roborun.catalog/1')throw Error('Unsupported catalog.');
+  const result={...payload,entries:stationEntries(payload.entries)};
+  if(options.received&&path===catalogURL(hidden)&&ticket===catalogTicket)catalogCache.set(path,{etag:options.received,payload:result});
+  return result;
+}
+async function loadCatalog(){
+  if(!live||lost||!session||catalogLoading||catalogBusy||scanPending)return;
+  const version=generation,ticket=++catalogTicket;
+  let changed=false;
+  catalogLoading=true;
+  try{
+    const payload=await catalogRead();
+    if(ticket!==catalogTicket||version!==generation||!live||lost)return;
+    changed=payload!==catalog;catalog=payload;legacyCatalog=false;
+    if(changed&&$('models').open&&$('catalogStatus').dataset.offline){
+      delete $('catalogStatus').dataset.offline;write('catalogStatus','');
+    }
+  }catch(error){
+    if(ticket!==catalogTicket||version!==generation)return;
+    legacyCatalog=[404,405,501].includes(error.status);
+    changed=true;catalog=null;
+    if($('models').open){
+      $('catalogStatus').dataset.offline='true';
+      write('catalogStatus',legacyCatalog?'Showing the station’s model summary.':'Catalog unavailable. Showing the station’s model summary.');
+    }
+  }finally{
+    if(ticket===catalogTicket&&version===generation){
+      catalogLoading=false;
+      if(changed)catalogChanged();
+      if($('models').open&&section==='local'&&scanOnLoad)rescanLocal();
+    }
+  }
+}
+function catalogChanged(){
+  quickSignature='';
+  if(!$('config').hidden)renderQuick();
+  if($('models').open){
+    renderCatalog();
+    if(detailId&&!entries().some(e=>e.id===detailId))closeModelDetails();
+  }
+  if(verified)shareText();
+}
+function entryName(e){
+  const label=e.display_name||e.name||e.model||e.provider||'Model';
+  return modelDisplay(label);
+}
+function entryState(e){
+  if(catalogState(e.state)==='Unknown state')return 'unknown';
+  if(e.category==='policy'){
+    if(e.kind==='family'&&(e.active||e.checkpoint||e.execution&&e.execution!=='none'||!['train_from_runs','connect_endpoint','connected_not_activated','unavailable'].includes(e.state)))return 'unknown';
+    if(e.active===true&&e.kind!=='family')return 'active';
+    if(['active','in_use'].includes(e.state))return 'unknown';
+    return e.state;
+  }
+  if(e.requires?.key_present===false&&e.requires.key_env)return 'key_not_set';
+  if(isPlanner(e)){
+    const matches=samePlanner(e);
+    if(['not_installed','not_detected','unavailable'].includes(e.state))return e.state;
+    if(matches&&modelReady&&(!selectedId||e.id===selectedId))return 'in_use';
+    if(matches&&unavailableChoice===modelKey(config()))return 'unavailable';
+    if(e.legacy&&plannerSpec(e)&&checkedModels.has(modelKey(plannerSpec(e))))return 'verified';
+    if(e.active===true&&(!selectedSpec||matches)&&['in_use','verified','active'].includes(e.state))return 'in_use';
+    if(['in_use','active'].includes(e.state))return e.checked_at?'verified':'not_checked';
+    if(e.state==='verified'&&!e.checked_at&&!e.legacy)return 'not_checked';
+  }
+  return e.state;
+}
+function stateTag(e){
+  const state=entryState(e),tag=node('span',catalogState(state),'state-tag');
+  tag.dataset.state=state;
+  tag.prepend(node('i','','dot '+(['in_use','verified','active'].includes(state)?'good':
+    ['needs_consent','key_not_set','unavailable'].includes(state)?'warn':'')));
+  return tag;
+}
+function modelProvenance(e){
+  const local=e.runs==='this_computer'||e.category==='local'||loopback(e.endpoint);
+  if(e.category==='fast_check'){
+    const source=fastMethod(e)==='telemetry'?'Robot stack · no image':
+      local?'This computer · one image per check':'Station · one image per check';
+    return [source,'Review only',e.scope?.motor_access===false?'No motor access':''].filter(Boolean).join(' · ');
+  }
+  if(e.category==='policy'){
+    const p=e.checkpoint;
+    if(e.kind==='family')return e.endpoint_supported&&!e.trainable?'Compatible family · inference on a GPU endpoint':'Compatible family · no checkpoint for this robot';
+    if(p?.id==='hold-v1'||e.display_name==='Baseline')return 'Built in · this robot';
+    if(p)return [p.source?titleCase(p.source):'This robot',Number.isFinite(p.frames)?p.frames+' frames':'',p.trained_at?'Trained '+relativeTime(p.trained_at).toLowerCase():''].filter(Boolean).join(' · ');
+    return 'Built in · this robot';
+  }
+  if(e.family==='codex'||e.protocol==='signed_in')return 'OpenAI · signed in on this station · images go to OpenAI';
+  if(local){
+    let server=e.provider||e.server||'Local endpoint',port=e.port;
+    if(!port&&e.endpoint)try{port=new URL(e.endpoint).port}catch{}
+    if(e.family==='offline'&&!e.port||e.kind==='builtin')server='Built in';
+    else if(port)server+=' · :'+port;
+    return server+' · images stay on this computer';
+  }
+  const destination=friendlyDestination(e.image_destination||e.provider||e.endpoint||'that server');
+  return (e.provider?'Cloud endpoint':e.protocol==='anthropic'?'Anthropic-compatible URL':'OpenAI-compatible URL')+' · images go to '+destination;
+}
+function quickProvenance(e){
+  if(e.family==='codex'||e.protocol==='signed_in')return 'OpenAI · signed in on this station';
+  if(e.category==='local'||loopback(e.endpoint)){
+    if(e.family==='offline'&&!e.port)return 'Built in · this computer';
+    return [e.provider||e.server||'Local server',e.port?':'+e.port:'','This computer'].filter(Boolean).join(' · ');
+  }
+  return 'Images go to '+friendlyDestination(e.image_destination||e.provider||e.endpoint);
+}
+function plannerStats(e){
+  const timing=e.latency;
+  if(timing?.source==='measured'){
+    const median=Number.isFinite(timing.median_ms);
+    const value=median?timing.median_ms:timing.last_ms;
+    if(Number.isFinite(value))return formatLatency(value)+(timing.operation==='check'?' check':median?' median':' last');
+  }
+  return '';
+}
+function catalogLine(e){
+  const state=entryState(e);
+  if(e.category==='fast_check'){
+    const ms=e.latency?.source==='measured'?e.latency.last_ms:null,cal=e.calibration;
+    const calibration=cal?.applies_to_this_view===false?"Not calibrated for this view · answers Can't tell":
+      cal?.calibrated&&cal.applies_to_this_view===true&&cal.domain?'Calibrated for '+String(cal.domain).replaceAll('_',' '):'';
+    return [calibration,Number.isFinite(ms)?formatLatency(ms,true)+' last':'Not run yet',
+      Number.isFinite(ms)&&Number.isFinite(e.budget_ms)&&ms>e.budget_ms?'over '+formatLatency(e.budget_ms,true)+' budget':''].filter(Boolean).join(' · ');
+  }
+  if(e.category==='policy'){
+    const p=e.checkpoint;
+    if(e.kind==='family'){
+      if(e.trainable&&Number.isFinite(e.required_runs)&&e.eligible_runs<e.required_runs)return 'Needs corrected runs · '+e.eligible_runs+' of '+e.required_runs;
+      return state==='connected_not_activated'?'Endpoint connected · no motion':e.endpoint_supported?'Connect a policy endpoint for review.':'Review corrected runs in History.';
+    }
+    if(!Number.isFinite(p?.heldout_mse))return 'Not evaluated';
+    const ratio=p.vs_baseline;
+    const verdict=!Number.isFinite(ratio)?'':ratio===1?'Matches baseline':ratio===0?'Zero error':
+      +(ratio>1?ratio:1/ratio).toPrecision(3)+'× '+(ratio>1?'worse':'better')+' than baseline';
+    return ['Held-out MSE '+mse(p.heldout_mse),verdict,p.trust==='too_few_frames'?'Too few to trust':''].filter(Boolean).join(' · ');
+  }
+  if(state==='key_not_set')return validVariable(e.requires?.key_env)?'Set '+e.requires.key_env+' on the station, then check':'Set credentials on the station.';
+  if(state==='not_installed')return 'Install on the station before checking.';
+  if(!compatibleCamera(e))return 'Choose a supported camera to use this model.';
+  if(e.error_code==='endpoint_not_bound')return 'Bind the key variable to this endpoint on the station.';
+  if(!plannerSpec(e))return e.category==='local'?'Start the local server and rescan.':'Set up a model on your server.';
+  const count=e.requests??e.latency?.n;
+  if(['in_use','verified'].includes(state)&&!count&&(!plannerStats(e)||e.latency?.operation==='check')){
+    const age=relativeTime(e.checked_at).toLowerCase();
+    return 'Verified'+(e.checked_at?' '+age:'')+' · no requests yet';
+  }
+  return ['Proposals only',plannerStats(e),count?count+' request'+(count===1?'':'s'):''].filter(Boolean).join(' · ');
+}
+
+const actionNames={check:'Check',use:'Use',copy_key_name:'Copy name',setup:'Set up',open_history:'Open History',
+  open_evals:'Open in Evals ›',use_for_fast_check:'Use for Fast check'};
+function validVariable(name){
+  return typeof name==='string'&&/^[A-Z][A-Z0-9_]{0,95}$/.test(name)&&!/^SK_/.test(name);
+}
+function rowAction(e){
+  const state=entryState(e),can=act=>Array.isArray(e.actions)&&e.actions.includes(act);
+  if(['unknown','not_installed','not_detected'].includes(state))return '';
+  if(e.category==='policy'){
+    if(e.kind!=='family')return can('open_evals')?'open_evals':'';
+    if(e.endpoint_supported&&state==='connect_endpoint'&&can('set_up'))return 'setup';
+    if(e.trainable&&can('open_history'))return 'open_history';
+    return '';
+  }
+  if(e.category==='fast_check')return compatibleCamera(e)&&can('use_for_fast_check')&&fastMethod(e)&&e.scope?.motor_access===false&&e.scope.review_only===true?'use_for_fast_check':'';
+  if(e.scope?.motor_access===true||state==='in_use')return '';
+  if(state==='key_not_set')return can('copy_key_name')&&validVariable(e.requires?.key_env)?'copy_key_name':'';
+  if(!compatibleCamera(e))return '';
+  if(!plannerSpec(e)||can('set_up')&&!can('check'))return can('setup')||can('set_up')||can('configure')?'setup':'';
+  if(state==='verified'&&can('use'))return 'use';
+  return can('check')?'check':'';
+}
+function fastMethod(e){
+  const value=e.backend||e.family;
+  const methods={telemetry:'telemetry',predicate:'telemetry',clip:'clip',vlm:'vlm',smolvlm2:'vlm',local_logprobs:'local_logprobs'};
+  return Object.hasOwn(methods,value)?methods[value]:'';
+}
+function actionButton(e,act,quick=false){
+  const b=node('button',actionNames[act],'catalog-action');
+  b.type='button';b.dataset.action=act;
+  b.setAttribute('aria-label',actionNames[act]+' · '+entryName(e));
+  b.onclick=()=>catalogAction(e.id,act,b,quick);
+  return b;
+}
+function rowFor(e,quick=false){
+  const state=entryState(e),row=node('div','','catalog-row'+(quick?' model-row':''));
+  row.dataset.id=e.id;row.dataset.state=state;
+  if(e.kind==='family')row.classList.add('family');
+  if(e.category==='local'&&!e.model&&['not_detected','unavailable'].includes(state)){
+    const line=node('span',entryName(e)+(e.port?' · :'+e.port:''),'hint');
+    row.classList.add('offline-server');row.append(line,stateTag(e));return row;
+  }
+  const info=node('div','','catalog-info'),title=node('strong',entryName(e));
+  info.append(title);
+  row.append(info,stateTag(e));
+  if(state==='unknown')return row;
+  info.setAttribute('role','button');info.tabIndex=0;
+  const act=rowAction(e);
+  info.onclick=()=>{
+    if(quick){
+      if(state==='in_use'){panel('config',false);$('instruction').focus();return}
+      if(act==='check'||act==='use'){catalogAction(e.id,act,info,true);return}
+    }
+    openModelDetails(e.id,info);
+  };
+  info.onkeydown=event=>{
+    if(event.key==='Enter'||event.key===' '){event.preventDefault();info.click()}
+  };
+  const note=node('span',quick?quickProvenance(e):modelProvenance(e),'catalog-origin');
+  const line=node('span',catalogLine(e),'catalog-line');
+  if(e.latency?.source==='measured'&&Number.isFinite(e.budget_ms)&&e.latency.last_ms>e.budget_ms)line.classList.add('warn');
+  if(e.category==='fast_check'&&e.calibration?.applies_to_this_view===false)line.classList.add('warn');
+  info.append(note,line);
+  if(act)row.append(actionButton(e,act,quick));
+  return row;
+}
+function recommend(container){
+  const choices=container.querySelectorAll('.catalog-action');
+  const choice=[...choices].find(b=>b.dataset.action==='use')||
+    [...choices].find(b=>b.dataset.action==='check')||choices[0];
+  const recommended=choice||container.querySelector('.catalog-empty button')||
+    (container.id==='catalogRows'&&section==='local'?$('rescan'):null);
+  recommended?.classList.add('primary');
+}
+function quickEntries(){
+  const choices=[...categoryRows('planner'),...categoryRows('local')].filter(e=>compatibleCamera(e)&&
+    (entryState(e)==='in_use'||['check','use'].includes(rowAction(e))));
+  const available=choices.sort((a,b)=>rank(a)-rank(b));
+  function rank(e){
+    if(entryState(e)==='in_use')return 0;
+    if(!modelReady&&samePlanner(e,config())&&entryState(e)!=='unavailable')return .5;
+    if(entryState(e)==='verified')return 1;
+    return e.family==='codex'?2:e.category==='local'?3:4;
+  }
+  const seen=new Set();
+  return available.filter(e=>{
+    const spec=plannerSpec(e),key=spec?modelKey(spec):e.id;
+    if(seen.has(key))return false;
+    seen.add(key);return true;
+  }).slice(0,available.some(e=>entryState(e)==='in_use')?4:3);
+}
+function renderQuick(){
+  const list=quickEntries(),box=$('quickModels');
+  const key=JSON.stringify(list.map(e=>[e.id,entryState(e),entryName(e),modelProvenance(e),catalogLine(e),rowAction(e)]));
+  if(quickSignature===key)return;
+  quickSignature=key;
+  box.replaceChildren(...list.map(e=>rowFor(e,true)));
+  box.querySelector('[data-state="in_use"]')?.classList.add('selected');
+  recommend(box);
+  if(!list.length)box.append(node('p',catalogLoading?'Checking available models…':'No ready planners reported.','hint'));
+  const note=isCodex()?'OpenAI processes images. Proposals only.':loopback(config().endpoint)?
+    'Images stay on this computer. Proposals only.':'Your endpoint processes images. Proposals only.';
+  write('codexNote',modelReady?note:'');
+}
+function updateCatalogControls(locked){
+  const unavailable=!live||lost;
+  $('modelsOpen').disabled=unavailable;
+  if(!$('config').hidden)renderQuick();
+  const preventSwitch=locked||unavailable||catalogBusy||!!pending;
+  for(const b of document.querySelectorAll('.catalog-action')){
+    const writeAction=['setup','check','use','use_for_fast_check'].includes(b.dataset.action);
+    b.disabled=writeAction?preventSwitch:unavailable;
+  }
+  $('rescan').disabled=locked||unavailable||catalogBusy||scanPending;
+  $('saveModel').disabled=preventSwitch;
+  $('settings').inert=preventSwitch;
+}
+function renderCatalog(){
+  const rows=$('catalogRows'),filter=$('modelSearch').value.trim().toLowerCase();
+  const returned=catalog?.robot;
+  const cameras=returned?.cameras||caps?.cameras?.filter(c=>c.state!=='failed')||[];
+  const mode=returned?.simulated?'Simulated':returned?.review_only?'Review only':modeLabel();
+  const title=returned?.name||profileName(returned?.profile||caps?.display_name||caps?.profile);
+  const names=cameras.map(c=>titleCase(c.id||c)).join(', ');
+  write('catalogContext',[entries().length?'Compatible with '+title:title,names?names+(cameras.length===1?' camera':' cameras'):'',mode].filter(Boolean).join(' · '));
+  for(const tab of $('catalogTabs').children){
+    const selected=tab.dataset.category===section;
+    tab.setAttribute('aria-pressed',String(selected));tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+    tab.querySelector('span').textContent=categoryRows(tab.dataset.category).length;
+    if(selected)rows.setAttribute('aria-labelledby',tab.id);
+  }
+  show('rescan',section==='local');write('rescan',scanPending?'Scanning…':'Rescan');
+  const visible=categoryRows(section).filter(e=>!filter||[entryName(e),e.family,e.provider,e.model,catalogState(entryState(e))].join(' ').toLowerCase().includes(filter));
+  const list=document.createDocumentFragment();
+  let divided=false;
+  for(const e of visible){
+    if(section==='policy'&&e.kind==='family'&&!divided){
+      divided=true;list.append(node('p','Compatible families','family-label'));
+    }
+    list.append(rowFor(e));
+  }
+  if(!visible.length){
+    const empty=node('div','','catalog-empty'),button=node('button',filter?'Clear search':'Refresh');
+    empty.append(node('p',filter?'No models match this search.':catalogLoading?'Checking the station…':'This station has no entries in this category.'),button);
+    button.onclick=()=>{if(filter){$('modelSearch').value='';renderCatalog();$('modelSearch').focus()}else loadCatalog()};
+    list.append(empty);
+  }
+  const focus=document.activeElement,focusId=focus?.closest('.catalog-row')?.dataset.id;
+  rows.replaceChildren(list);
+  const cards=[...rows.querySelectorAll('.catalog-row')];
+  const first=cards.find(c=>c.dataset.id===detailId)||cards.find(c=>c.dataset.id===catalogSelection)||
+    cards.find(c=>['active','in_use'].includes(c.dataset.state))||cards.find(c=>c.querySelector('.catalog-action'))||cards.find(c=>c.querySelector('[role=button]'));
+  first?.classList.add('selected');
+  if(first&&!detailId&&!rows.querySelector('.catalog-action')&&section==='planner'&&first.dataset.state==='in_use'){
+    const active=visible.find(e=>e.id===first.dataset.id);
+    const button=node('button','Open in Evals ›','catalog-action');
+    button.onclick=()=>openModelEvals(active);first.append(button);
+  }
+  $('rescan').classList.remove('primary');
+  if(!detailId)recommend(rows);
+  if(focusId)cards.find(c=>c.dataset.id===focusId)?.querySelector(focus.matches('button')?'.catalog-action':'.catalog-info')?.focus({preventScroll:true});
+  const hidden=catalog?.hidden_incompatible;
+  show('incompatible',Number.isInteger(hidden)&&hidden>0);
+  $('incompatible').querySelector('summary').textContent=hidden+' model'+(hidden===1?'':'s')+' hidden · not compatible with this robot ›';
+  updateCatalogControls(busy||moving||stopping||critical);
+}
+$('incompatible').ontoggle=async()=>{
+  if(!$('incompatible').open||!live||lost)return;
+  const ticket=++catalogHiddenTicket,version=generation,p=$('incompatible').querySelector('p');
+  p.textContent='Checking the station…';
+  try{
+    const payload=await catalogRead(true);
+    if(ticket!==catalogHiddenTicket||version!==generation)return;
+    const hidden=payload.hidden_entries||payload.hidden||payload.incompatible||[];
+    p.textContent=Array.isArray(hidden)?[...new Set(hidden.map(item=>item.reason).filter(Boolean))].map(humanReason).join(' · '):'';
+    if(!p.textContent)p.textContent='No further details reported.';
+  }catch{if(ticket===catalogHiddenTicket&&version===generation)p.textContent='Could not load the station’s reasons.'}
+};
+let scanOnLoad=false;
+function showModels(kind='planner'){
+  if(!live||lost)return;
+  openDialog('models');
+  $('modelSearch').value='';setSection(kind);
+  if(kind!=='local')loadCatalog();
+}
+function setSection(kind){
+  section=kind;catalogSelection='';scanOnLoad=false;
+  delete $('catalogStatus').dataset.offline;
+  write('catalogStatus','');$('incompatible').open=false;
+  if(detailId)closeModelDetails(false);
+  renderCatalog();catalogBody.scrollTop=0;
+  if(kind==='local')rescanLocal();
+}
+tabs('catalogTabs','catalogRows');
+for(const tab of $('catalogTabs').children)tab.onclick=()=>{
+  if(section!==tab.dataset.category)setSection(tab.dataset.category);
+  tab.scrollIntoView({block:'nearest',inline:'nearest'});
+};
+$('modelSearch').oninput=()=>{renderCatalog();catalogBody.scrollTop=0};
+$('modelsOpen').onclick=()=>showModels();
+$('rescan').onclick=()=>rescanLocal();
+async function rescanLocal(){
+  if(scanPending||catalogBusy||!live||lost||critical||stopping||moving||busy)return;
+  if(catalogLoading){scanOnLoad=true;return}
+  scanOnLoad=false;scanPending=true;
+  const ticket=++scanTicket,version=generation,epoch=actionEpoch;
+  renderCatalog();
+  try{
+    if(catalog){
+      const result=await post('catalog/rescan');
+      if(version!==generation||ticket!==scanTicket||epoch!==actionEpoch)return;
+      const local=stationEntries(Array.isArray(result)?result:result.entries||result.local);
+      catalog.entries=catalog.entries.filter(e=>e.category!=='local').concat(local.filter(e=>e.category==='local'));
+      catalogCache.clear();
+    }else if(legacyCatalog){
+      const {servers}=await api('agent/local-models');
+      if(version!==generation||ticket!==scanTicket||epoch!==actionEpoch)return;
+      localEntries=[];
+      for(const s of servers){
+        if(![11434,8000,1234].includes(+s.port)||s.endpoint!==localUrl(s.port)||s.protocol!=='openai')continue;
+        const info={...s,category:'local',family:'byo',legacy:true,actions:['check','use']};
+        if(!s.reachable||!s.models?.length)localEntries.push({...info,id:'local:'+s.port,state:'not_detected',display_name:s.name||'Local server'});
+        else for(const model of s.models)localEntries.push({...info,id:'local:'+s.port+':'+model,model,display_name:model,state:'not_checked'});
+      }
+    }else await Promise.reject(Error());
+    if(section==='local')write('catalogStatus','Local models updated.');
+  }catch{
+    if(version===generation&&ticket===scanTicket&&section==='local')write('catalogStatus','Could not rescan local servers. Try again.');
+  }finally{
+    if(ticket===scanTicket&&version===generation){scanPending=false;catalogChanged()}
+  }
+}
+
+function closeModelDetails(restore=true){
+  const was=detailId;
+  detailId='';catalogBody.inert=false;show('modelDrawer',false);show('modelShade',false);
+  $('settings').reset();show('settings',false);$('saveModel').classList.remove('primary');
+  $('modelActions').replaceChildren();write('modelFeedback','');
+  if(restore&&was&&$('models').open){
+    renderCatalog();
+    const row=[...$('catalogRows').children].find(r=>r.dataset.id===was);
+    (row?.querySelector('.catalog-info')||detailFocus||$('modelSearch')).focus({preventScroll:true});
+  }
+  detailFocus=null;
+}
+function openModelDetails(id,trigger,edit=false){
+  const e=entries().find(x=>x.id===id);
+  if(!e||!$('models').open||entryState(e)==='unknown')return;
+  detailId=catalogSelection=id;detailFocus=trigger;
+  const drawer=$('modelDrawer'),box=$('modelDetail'),actions=$('modelActions'),act=rowAction(e);
+  const policy=e.category==='policy',custom=e.family==='byo'&&(!e.provider||e.id.includes('custom'));
+  const preset=e.id.startsWith('planner:preset:')||!!e.preset;
+  const setup=(act==='setup'||edit)&&!policy&&e.category==='planner';
+  $('saveModel').classList.remove('primary');
+  const sentence=policy?'Review only. No policy can be activated here.':e.category==='fast_check'?
+    (fastMethod(e)==='telemetry'?'This check reads telemetry only. No image is shared.':'Review only. Allow one image in Skills before checking.'):
+    'You choose whether to share the instruction, one camera image and the tool definitions with this model for this session.';
+  const details=node('dl');
+  const field=(name,value)=>{
+    if(value!=null&&value!=='')details.append(node('dt',name),node('dd',value));
+  };
+  field('State',catalogState(entryState(e)));
+  field('Cameras',e.cameras?.map(c=>titleCase(c.id||c)).join(', '));
+  if(e.checked_at)field('Checked',relativeTime(e.checked_at));
+  if(isPlanner(e)){
+    if(e.model&&modelDisplay(e.model)!==entryName(e))field('Model',modelDisplay(e.model));
+    if(Number.isFinite(e.requests))field('Requests',e.requests);
+    if(e.latency?.source==='measured'){
+      if(Number.isFinite(e.latency.last_ms))field(e.latency.operation==='check'?'Last check':'Last response',formatLatency(e.latency.last_ms));
+      if(e.latency.operation==='request'&&Number.isFinite(e.check_latency_ms))field('Model check',formatLatency(e.check_latency_ms));
+    }
+    if(validVariable(e.requires?.key_env))field('Key variable',e.requires.key_env);
+    const fast=e.fast_check;
+    if(fast?.backend==='local_logprobs'&&fast.latency?.source==='measured'&&Number.isFinite(fast.latency.last_ms)){
+      field('Last Fast check',formatLatency(fast.latency.last_ms,true));
+      if(Number.isInteger(fast.requests))field('Fast checks',fast.requests);
+    }
+  }
+  if(e.category==='fast_check'){
+    if(e.latency?.source==='measured'&&Number.isFinite(e.latency.last_ms))field('Last check',formatLatency(e.latency.last_ms,true));
+    if(Number.isFinite(e.budget_ms))field('Frame budget',formatLatency(e.budget_ms,true));
+    field('Motor access','None');
+  }
+  if(policy&&e.kind==='family'){
+    if(Number.isFinite(e.eligible_runs))field('Corrected runs',e.eligible_runs);
+    if(Number.isFinite(e.required_runs))field('Runs needed',e.required_runs);
+  }
+  if(e.checkpoint){
+    field('Held-out MSE',mse(e.checkpoint.heldout_mse));
+    if(Number.isFinite(e.checkpoint.baseline_mse))field('Baseline MSE',mse(e.checkpoint.baseline_mse));
+    field('Frames',e.checkpoint.frames);field('Trained',e.checkpoint.trained_at?relativeTime(e.checkpoint.trained_at):e.checkpoint.id==='hold-v1'?'Built-in':'—');
+  }
+  if(e.calibration?.applies_to_this_view===true&&e.calibration.domain)field('Calibration',titleCase(e.calibration.domain));
+  write('modelDetailKind',categoryLabels[categories.indexOf(e.category)]);
+  write('modelDetailTitle',entryName(e));
+  box.replaceChildren(node('p',modelProvenance(e)));
+  if(setup){
+    const more=node('details');more.append(node('summary','Station details'),details);box.append(more);
+  }else box.append(node('p',catalogLine(e),'hint'),details);
+  box.append(node('p',sentence,'hint'));
+  if(e.reason&&typeof e.reason==='string')box.append(node('p',humanReason(e.reason),'hint'));
+  if(e.endpoint&&allowedEndpoint(e.endpoint)&&!setup){
+    const technical=node('details');technical.append(node('summary','Endpoint details'),node('p',e.endpoint,'mono'));box.append(technical);
+  }
+  actions.replaceChildren();write('modelFeedback','');
+  show('settings',setup);
+  if(setup){
+    const fixed=preset&&!custom&&!policy;
+    $('settings').reset();
+    $('protocol').value=e.protocol==='anthropic'?'anthropic':'openai';
+    $('endpoint').value=e.endpoint||'';
+    $('name').value=e.model||e.suggested_model||'';
+    $('keyEnv').value=validVariable(e.requires?.key_env)?e.requires.key_env:'';
+    $('protocol').disabled=fixed; $('endpoint').readOnly=fixed; $('keyEnv').readOnly=fixed;
+    show('protocolField',!fixed);show('modelField',true);
+    show('keyField',!fixed&&!e.legacy);$('name').required=!$('modelField').hidden;
+    $('settings').dataset.id=e.id;
+    $('saveModel').classList.add('primary');
+  }else{
+    if(act&&act!=='setup')actions.append(actionButton(e,act));
+    if(policy&&act==='setup'){
+      const learn=node('button','Open in Evals ›','text-button');
+      learn.onclick=()=>openModelEvals(e);actions.append(learn);
+    }
+    if(act==='setup')box.append(node('p',policy?'Connect an inference endpoint on the station. This family has no checkpoint here.':'Start the local model server on this computer and choose Rescan.','hint'));
+    if(isPlanner(e)&&(custom||preset&&e.provider==='OpenRouter')&&act!=='copy_key_name'){
+      const change=node('button',custom?'Edit endpoint':'Edit model ID');
+      change.onclick=()=>openModelDetails(id,trigger,true);actions.append(change);
+    }
+  }
+  if(isPlanner(e)){
+    const compare=node('button','Compare on a frame');
+    const spec=plannerSpec(e);
+    compare.disabled=!spec||!checkedModels.has(modelKey(spec))||checkedModels.size<2||!compatibleCamera(e);
+    if(compare.disabled)compare.title='Check this model and one other model first.';
+    compare.onclick=()=>openCompare(null,spec);
+    actions.append(compare);
+    const evals=node('button','Open in Evals ›','text-button');evals.onclick=()=>openModelEvals(e);actions.append(evals);
+  }
+  if(!setup)actions.querySelector('button:enabled')?.classList.add('primary');
+  catalogBody.inert=true;show('modelDrawer',true);show('modelShade',true);
+  renderCatalog();drawer.scrollTop=0;
+  const focus=setup?($('endpoint').readOnly?$('name'):$('endpoint')):$('modelDrawerClose');
+  focus.focus({preventScroll:true});
+}
+new ResizeObserver(()=>$('models').style.setProperty('--sheet-top',catalogBody.offsetTop+'px')).observe(catalogBody);
+$('modelDrawerClose').onclick=$('modelShade').onclick=()=>closeModelDetails();
+$('models').addEventListener('close',()=>{if(!$('models').open)closeModelDetails(false)});
+function openModelEvals(e){
+  evalTab=e.category==='policy'?'policies':'models';
+  if(e.checkpoint?.source)evalSource=e.checkpoint.source==='simulated'?'simulated':'physical';
+  $('evalsOpen').click();
+}
+function messageForModels(message){
+  if(!$('models').open){write('modelStatus',message);return}
+  delete $('catalogStatus').dataset.offline;
+  write(detailId?'modelFeedback':'catalogStatus',message);
+}
+function safeEndpointFields(e){
+  const endpoint=$('endpoint').value.trim(),model=$('name').value.trim(),key_env=$('keyEnv').value.trim();
+  const secret=/(?:\bsk-|bearer\s|(?:secret|token|key|authorization)\s*[:=]|-----BEGIN)/i;
+  if([endpoint,model,key_env].some(s=>secret.test(s))||key_env&&!validVariable(key_env))throw Error('credentials');
+  if(!allowedEndpoint(endpoint)||!/^[a-z0-9][a-z0-9_.:/-]{0,159}$/i.test(model))throw Error('fields');
+  const preset=e.preset||(/^planner:preset:/.test(e.id)?e.id.split(':').at(-1):'custom');
+  if(!['custom','anthropic','openai','openrouter'].includes(preset))throw Error('fields');
+  return {preset,endpoint,protocol:$('protocol').value,model,key_env:key_env||null};
+}
+$('settings').onsubmit=event=>{
+  event.preventDefault();
+  const e=entries().find(x=>x.id===detailId&&x.id===$('settings').dataset.id);
+  if(!e||!$('models').open||$('settings').hidden||$('saveModel').disabled)return;
+  try{performModelAction(e,'save',false,safeEndpointFields(e))}
+  catch(error){
+    const reason=error.message==='credentials'?'Enter the variable name only. Set credentials on the station. Never paste keys here.':
+      'Enter a model ID and a full HTTPS or local endpoint URL without credentials or query parameters.';
+    messageForModels(reason);
+  }
+};
+function catalogAction(id,act,b,quick=false){
+  const e=entries().find(x=>x.id===id);
+  if(!e||rowAction(e)!==act||b.disabled||!live||lost)return;
+  if(act==='open_history'){$('historyOpen').click();return}
+  if(act==='open_evals'){openModelEvals(e);return}
+  if(act==='copy_key_name'){
+    const key=e.requires.key_env;
+    if(!navigator.clipboard?.writeText){messageForModels('Set '+key+' in the station environment.');return}
+    navigator.clipboard.writeText(key).then(()=>{
+      b.textContent='Copied ✓';setTimeout(()=>b.textContent=actionNames[act],1600);
+    }).catch(()=>messageForModels('Set '+key+' in the station environment.'));
+    return;
+  }
+  if(catalogBusy||busy||critical||stopping||moving||pending)return;
+  if(act==='use_for_fast_check'){
+    const method=fastMethod(e);
+    if(!method)return;
+    $('models').close();$('skillTabs').firstElementChild.click();
+    panel('actions',true);resetFastCheck(method);loadSkills();
+    $('fastBackend').focus({preventScroll:true});return;
+  }
+  if(act==='setup'){openModelDetails(id,b,true);return}
+  if(isPlanner(e))performModelAction(e,act,quick);
+}
+
+// Only a station-confirmed selection may become the destination of a sharing grant.
+function acceptSelection(reply,spec,id=''){
+  if(!verifiedReply(reply,spec))throw Error('identity');
+  selectedSpec={...spec};selectedId=id;
+  verified=spec.model;modelReady=true;unavailableChoice='';
+  syncChecked(reply);rememberChecked(spec);
+  pill('model','Verified · in use',true);shareText();
+}
+function replaceEntry(next){
+  if(!catalog||!stationEntries([next]).length)throw Error('entry');
+  const i=catalog.entries.findIndex(e=>e.id===next.id);
+  if(i===-1)catalog.entries.push(next);else catalog.entries[i]=next;
+  catalogCache.clear();
+}
+function resetSelection(){
+  clear();verified='';modelReady=false;selectedId='';
+  write('modelName','Choose model');shareText();
+}
+function checkRecommended(){
+  const e=quickEntries()[0];
+  if(!e){panel('config',true);return}
+  const act=rowAction(e);
+  if(act==='check'||act==='use')performModelAction(e,act,true);
+  else panel('config',true);
+}
+async function performModelAction(entry,act,quick,fields){
+  if(!live||lost||busy||catalogBusy||stopping||moving||pending||critical)return;
+  const epoch=actionEpoch,version=generation;
+  const valid=()=>epoch===actionEpoch&&version===generation&&live&&!lost&&!critical&&!stopping;
+  if(!isPlanner(entry)||fields&&entry.category!=='planner')return;
+  const use=act==='use'||!modelReady||act==='save';
+  let target=entry,selecting=false;
+  catalogTicket++;catalogLoading=false;scanTicket++;scanPending=false;
+  catalogBusy=busy=true;
+  messageForModels(act==='use'?'Switching models…':act==='save'?'Saving endpoint…':'Checking '+entryName(entry)+'…');
+  controls();
+  try{
+    if(fields){
+      // Changing a binding invalidates the old destination even if its model ID is unchanged.
+      if(samePlanner(entry)||samePlanner(fields))resetSelection();
+      if(entry.legacy){
+        if(fields.key_env)throw Error('legacy');
+        target={...entry,...fields,state:'not_checked'};
+      }else{
+        const result=await post('catalog/endpoint',fields);
+        if(!valid())return;
+        target=result.entry||result;
+        if(target.category!==entry.category||target.id!==entry.id||!samePlanner(target,fields))throw Error('identity');
+        replaceEntry(target);
+        if(entryState(target)==='key_not_set'||target.error_code==='endpoint_not_bound'){
+          messageForModels(catalogLine(target));return;
+        }
       }
     }
-    $('detected').replaceChildren(...rows.length?rows:['No local models found.']);controls();
-  }catch{if(version===generation)write('detected','Detection unavailable. Choose a preset or enter the endpoint.')}
-};
+    if(!isPlanner(target)||!compatibleCamera(target)||target.scope?.motor_access===true)throw Error('entry');
+    let spec=plannerSpec(target);
+    if(!spec)throw Error('entry');
+    if(act!=='use'){
+      if(target.legacy){
+        const checked=await post('model/check',spec,40000);
+        if(!valid())return;
+        if(!verifiedReply(checked,spec))throw Error('identity');
+        syncChecked(checked);rememberChecked(spec);
+      }else{
+        const response=await post('catalog/check',{id:target.id},40000);
+        if(!valid())return;
+        const checked=response.entry||response;
+        if(checked.id!==target.id||checked.category!==target.category||!samePlanner(checked,spec))throw Error('identity');
+        replaceEntry(checked);target=checked;
+        if(!['verified','in_use'].includes(checked.state)||!checked.checked_at||checked.scope?.motor_access===true)throw Error('check');
+        if(!use){
+          const status=await api('agent/model');
+          if(!valid())return;
+          syncChecked(status);
+        }
+      }
+      if(!use){
+        if(detailId===entry.id)openModelDetails(target.id,detailFocus);
+        messageForModels(entryName(target)+' verified for comparison.');
+        return;
+      }
+    }
+    if(!valid()||moving||pending||!compatibleCamera(target))return;
+    if(!target.legacy&&!target.actions?.includes('use'))throw Error('check');
+    if(!samePlanner(target)||!modelReady||act==='save'){
+      selecting=true;resetSelection();
+      let saved=await post('model',target.legacy?spec:{id:target.id});
+      if(!valid())return;
+      if(saved.status==='unchecked'&&saved.model===spec.model&&saved.protocol===spec.protocol&&
+          (saved.endpoint||'')===spec.endpoint){
+        saved=await post('model/check',{},40000);
+        if(!valid())return;
+      }
+      acceptSelection(saved,spec,target.id);
+    }
+    if($('models').open)$('models').close();
+    panel('config',false);controls();
+    if(!sharing)$('consent').focus({preventScroll:true});
+  }catch(error){
+    if(!valid())return;
+    if(selecting){selectedSpec=null;resetSelection();pill('model','Unavailable')}
+    const message=error.message==='credentials'||error.error_code==='key_in_request'?'Set credentials on the station. Never paste keys here.':
+      error.message==='legacy'?'This station does not support named key variables.':
+      error.message==='identity'?'The station did not verify this model and destination.':
+      'Could not check this model. Check the station setup and retry.';
+    if(quick&&!$('models').open)panel('config',true);
+    messageForModels(message);
+  }finally{
+    if(generation===version){
+      catalogBusy=busy=false;catalogChanged();controls();
+      if(valid()&&!entry.legacy)loadCatalog();
+    }
+  }
+}
+
 function clearForPlan(gate,plan){
   if(!gate||gate.mode==='review_only')return false;
   if(!gate.arm_interlocks)return gate.interlocks?.length===0&&!gate.global_interlocks?.length;
@@ -470,6 +1177,29 @@ function unitText(text){
       return convert(start)+(join?join+convert(end):'')+'°'+(rate||'');
     });
 }
+function humanReason(raw){
+  const text=unitText(raw);
+  if(/\b(?:low|table)[ _-]+z\b/i.test(text.replaceAll('_',' '))){
+    return 'Table clearance unknown · table height not reported';
+  }
+  return text.replace(/\bxyz delta in (?:the )?base frame\b/gi,'X, Y, Z change, orientation kept')
+    .replace(/\bbase frame\b/gi,'robot coordinates')
+    .replace(/\b(?:rad(?:ians?)?|deg(?:rees?)?)(\/s)?\b/gi,(_,rate)=>'°'+(rate||''));
+}
+function toolDescription(tool){
+  const xyz=/\bxyz delta in (?:the )?base frame\b/i.test(tool.description||'');
+  const description=xyz?'X, Y, Z change, orientation kept':humanReason(tool.description||'');
+  const bounds=toolRanges(tool);
+  return [toolLabel(tool),description,xyz?bounds.replace(/ per axis$/,''):bounds].filter(Boolean).join(' · ');
+}
+function stationDescriptions(gate){
+  const reports=Object.values(gate?.joint_diagnostics||{});
+  const lines=[...caps.tools.map(t=>t.description),...reports.flatMap(r=>[r.detail,r.geometry?.detail]),
+    ...(gate?.interlocks||[]),...(gate?.global_interlocks||[]),...Object.values(gate?.arm_interlocks||{}).flat(),
+    ...(gate?.advisories||[]),...(gate?.recovery||[])].filter(s=>typeof s==='string'&&s&&s!==humanReason(s));
+  show('stationDescriptions',lines.length>0);
+  write('stationCopy',[...new Set(lines)].join('\n'));
+}
 function toolRanges(t){
   const ranges=new Set();
   for(const [key,p] of Object.entries(t.parameters||{})){
@@ -510,8 +1240,8 @@ function resetFastCheck(method='telemetry'){
 function fastControls(){
   const backend=$('fastBackend').value,camera=titleCase($('camera').value);
   const vision=backend==='clip'||backend==='vlm',server=backend==='local_logprobs';
-  const local=server&&modelReady&&sharing&&verified&&verified===$('name').value&&
-    $('protocol').value==='openai'&&[11434,8000,1234].some(port=>$('endpoint').value===localUrl(port));
+  const local=server&&modelReady&&sharing&&verified&&verified===config().model&&
+    config().protocol==='openai'&&[11434,8000,1234].some(port=>config().endpoint===localUrl(port));
   const locked=!live||lost||busy||moving||stopping||critical||!!pending||!!retry?.until||fastPending;
   $('fastAsk').disabled=locked;
   $('fastBackend').disabled=$('fastConsent').disabled=fastPending;
@@ -520,7 +1250,7 @@ function fastControls(){
   const method=$('fastBackend').selectedOptions[0].text;
   write('fastScope','Let '+method+' check one image from the '+camera+' camera on this station.');
   write('fastHint',server&&!local?'Check a local server model and allow sharing first.':
-    vision||server?'Visibility, obstructions and sharpness'+(server?' · '+camera+' image to '+verified:''):
+    vision||server?'Visibility, obstructions and sharpness'+(server?' · '+camera+' image to '+modelDisplay(verified):''):
     'Readiness, camera freshness and clearance · No image');
 }
 function fastMeter(label,value,winner=false,score=false){
@@ -532,7 +1262,7 @@ function fastMeter(label,value,winner=false,score=false){
 function fastResults(reply,queries,elapsed){
   const fragment=document.createDocumentFragment(),meta=node('div','','fast-meta');
   const timed=Number.isFinite(reply.latency_ms)&&reply.latency_ms>=0,ms=timed?reply.latency_ms:elapsed;
-  meta.append(node('span',reply.calibrated===true?'No motor access':'Review only · No motor access'),node('span',ms.toFixed(ms<1?2:1)+' ms'+(timed?'':' round trip')));
+  meta.append(node('span',reply.calibrated===true?'No motor access':'Review only · No motor access'),node('span',formatLatency(ms,true)+(timed?'':' round trip')));
   fragment.append(meta);
   const preset=reply.preset_name??reply.preset;
   if(reply.calibrated===true||reply.calibrated==null&&preset){
@@ -545,7 +1275,7 @@ function fastResults(reply,queries,elapsed){
   const evidence=Object.values(reply.results||{}).find(r=>r?.reason==='camera_stale:'+cam);
   const state=cameraState(cam);
   if(state.stationStale||evidence||reply.results?.fresh?.value===false&&!reply.results.fresh.abstain){
-    source.textContent='Station reports '+titleCase(cam)+' stale ('+state.stationAge+')';
+    source.textContent='Station reports '+titleCase(cam)+' stale ('+ageWithLimit(state.stationAge)+')';
     fragment.append(source);
   }
   const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
@@ -635,7 +1365,7 @@ function showSkills(items,custom=[]){
   for(const item of [...items,...custom]){
     if(!item.instruction)continue;
     const row=node('div','','skill-row'),b=node('button',custom.includes(item)?item.name:toolLabel(item.name));
-    b.title=item.instruction;b.append(node('span',unitText(item.description||item.instruction),'hint'));
+    b.title=humanReason(item.instruction);b.append(node('span',humanReason(item.description||item.instruction),'hint'));
     b.onclick=handle(async()=>{
       if(busy||moving||stopping||pending||critical||!live)return;
       insertPrompt(item.instruction);
@@ -670,7 +1400,7 @@ async function loadSkills(){
   if(!live)return;
   const version=generation;skillsAvailable=false;
   const builtins=[{name:'Inspect workspace',kind:'describe',instruction:'Describe the visible workspace without proposing motion.'},
-    ...caps.tools.map(t=>({name:toolLabel(t),instruction:t.description||toolLabel(t)})),
+    ...caps.tools.map(t=>({name:toolLabel(t),instruction:humanReason(t.description||toolLabel(t))})),
     ...(Array.isArray(caps.rollouts)?caps.rollouts:[]).filter(r=>r.instruction)];
   showSkills(builtins);write('skillStatus','');show('newSkill',false);
   $('agentHelp').replaceChildren(node('p',modeLabel()+' · '+(caps.commissioned?'Motion requires on-site confirmation and approval.':caps.simulated?'Approvals affect the simulation only.':'Review only. No motion available.')),
@@ -756,7 +1486,7 @@ function stationRows(up,saved){
   const sig=JSON.stringify([live,lost,base,saved,up.map(({address,c})=>[address,c.profile,c.station_name,c.world,c.simulated,c.commissioned])]);
   if(sig===signature)return;
   signature=sig;
-  const none=!up.length,rows=[],names=new Set();
+  const none=!up.length,rows=[];
   show('more',!none);show('start',none);show('startLead',none&&!live&&!critical);
   show('station',none||!!$('url').value);
   show('network',none&&location.hostname==='app.roborun.app');
@@ -765,16 +1495,10 @@ function stationRows(up,saved){
     const here=live&&!lost&&address===base;
     if(!i||up[i-1].c.simulated!==c.simulated)rows.push(node('small',c.simulated?'Simulations':'Robots'));
     const b=node('button','','station-entry'),name=profileName(c.display_name||c.profile);
-    let label=name;
     const port=':'+new URL(address).port;
-    if(names.has(name)){
-      const suffix=c.world||c.station_name;
-      label=name+' · '+(suffix&&!/^\d+$/.test(suffix)&&!names.has(name+' · '+profileName(suffix))&&suffix!==name?profileName(suffix):port);
-    }
-    names.add(label);
     const chip=node('span',c.simulated?'Simulated':c.commissioned?'Commissioned':'Review only','chip');
     chip.dataset.mode=c.simulated?'sim':c.commissioned?'commissioned':'review';
-    b.append(node('i','','dot good'),node('strong',label),node('span',label.endsWith(port)?'':port),chip,node('span',here?'Connected':'Connect','connect-pill'));
+    b.append(node('i','','dot good'),node('strong',name),node('span',port,'station-port'),chip,node('span',here?'Connected':'Connect','connect-pill'));
     b.disabled=here;
     if(!here&&primary){b.classList.add('primary');primary=false}
     b.onclick=handle(()=>{if(!here){$('url').value=address;return connect()}});
@@ -834,17 +1558,25 @@ let generation=0, sharing=false, frameBusy=false, polling=false;
 $('url').value=query.get('station')||'';
 show('history',location.hostname==='app.roborun.app');
 
-async function api(path,body,timeout=5000,method=body?'POST':'GET') {
+async function api(path,body,timeout=5000,method=body?'POST':'GET',cache=null) {
   const version=generation;
   const headers={};
+  if(cache?.etag)headers['If-None-Match']=cache.etag;
   if(session) headers['X-RoboRun-Session']=session;
   if(method!=='GET' && (base?.includes('/k/')||new URL(base).port==='8120'||!agentStation(caps)))throw Error('Read-only station.');
   if(body) headers['Content-Type']='application/json';
   const response=await fetch(base+'/v1/'+path,{
     method,headers,body:JSON.stringify(body),credentials:'omit',
-    cache:'no-store',redirect:'error',targetAddressSpace:'loopback',signal:AbortSignal.timeout(timeout)
+    cache:cache?'no-cache':'no-store',redirect:'error',targetAddressSpace:'loopback',signal:AbortSignal.timeout(timeout)
   });
-  const result=response.status===204?{}:await response.json();
+  if(version!==generation)throw Error('Station changed.');
+  if(cache){
+    if(response.status===304&&cache.etag){cache.unchanged=true;return null}
+    cache.received=response.headers.get('ETag');
+  }
+  const result=response.status===204?{}:await response.json().catch(()=>{
+    throw Object.assign(Error('Invalid station response.'),{status:response.status});
+  });
   if(version!==generation) throw Error('Station changed.');
   if(!response.ok){
     const {error_code,readiness_reason,validation_error,diagnostic,image_sent}=result;
@@ -943,7 +1675,7 @@ function pill(id,state,ok){
     state=({Unchecked:'Model not checked yet','Not checked':'Model not checked yet',Unsaved:'Unsaved changes',
       Unavailable:isCodex()?'Model unavailable — check Codex sign-in on the station':'Model unavailable'})[state]||state;
     $('model').title=state;
-    if(!errorText)write('modelStatus',ok?'':state);
+    if(!errorText)write('modelStatus',ok?'Verified · in use':state);
   }
 }
 function updateSharing(){
@@ -979,50 +1711,12 @@ function controls(){
   document.querySelector('.camera-menu').hidden=$('camera').options.length<=3;
   $('model').disabled=live&&(critical||lost);
   for(const tile of $('tiles').querySelectorAll('.camera-tile'))tile.disabled=locked||tile.classList.contains('offline');
-  for(const input of $('settings').elements)input.disabled=locked;
-
-  modelChoice=choice();
-  const detected=[...$('detected').children].find(row=>modelReady&&modelKey(row.spec)===modelKey(config()));
-  for(const [id,key] of [['astraModel','codex'],['localModel','local'],['httpModel','http']]){
-    const family={codex:'codex',local:'offline',http:'byo'}[key];
-    const spec=caps?.compatible_models?.find(m=>m.family===family);
-    $(id).disabled=locked||!!caps?.compatible_models?.length&&!spec;
-    if(modelChoice===key)$('saveModel').disabled=$(id).disabled;
-    const test=$(id).parentElement.querySelector('.check-only');
-    const option=modelChoice===key?config():specFor(key);
-    const checked=!(key==='http'&&detected)&&checkedModels.has(modelKey(option));
-    const status=caps?.compatible_models?.length&&!spec?'Not compatible with this robot':unavailableChoice===key?'Unavailable':checked?'Verified':'Not checked';
-    const active=key===modelChoice&&key!=='http'&&!editingID;
-    if(test){
-      test.hidden=$(id).disabled||checkedModels.has(modelKey(specFor(key)))||key===modelChoice&&editingID;
-      test.disabled=locked;
-      test.setAttribute('aria-label','Check '+specFor(key).model+(active?'':' for comparison'));
-      test.classList.toggle('primary',active&&!test.hidden);
-    }
-    $(id).classList.toggle('primary',active&&!!test?.hidden);
-    modelCard($(id),option,status,spec,modelChoice===key&&!detected);
-  }
-  for(const b of $('localPresets').querySelectorAll('button'))b.disabled=locked||$('httpModel').disabled;
-  $('endpoint').disabled=isCodex()||locked;
-  $('endpoint').required=!isCodex();
-  for(const id of ['protocolField','urlField','httpNote'])show(id,modelChoice==='http');
-  const edit=modelChoice==='http'&&!detected||editingID;
-  show('settings',edit);show('editModel',modelChoice!=='http'||!!detected);
-  write('editModel',editingID?'Done':'Edit model ID');
-  write('codexNote',isCodex()?'OpenAI processes images. Proposals only.':modelChoice==='local'?'Images stay on this computer. Proposals only.':'Your endpoint processes images. Proposals only.');
-  for(const row of $('detected').children){
-    const spec=row.spec,checked=checkedModels.has(modelKey(spec)),b=row.firstElementChild;
-    row.querySelector('.check-only').hidden=checked;
-    modelCard(b,spec,checked?'Verified':'Not checked',caps?.compatible_models?.find(m=>m.family==='byo'),row===detected);
-    b.classList.toggle('primary',row===detected&&!edit);
-  }
+  updateCatalogControls(locked);
   $('consent').disabled=$('modelConsent').disabled=locked||!modelReady||!live;
   $('modelConsent').checked=$('consent').checked;
   show('modelShare',live&&modelReady);
   updateSharing();renderNotice();
   show('activityClose',!locked&&!pending);
-  const dirty=JSON.stringify(config())!==savedModel;
-  $('saveModel').classList.toggle('primary',edit);write('saveModel',dirty||!modelReady?'Save & check':'Re-check');
   poseStatus(camera);
   $('stop').disabled=!live;
   for(const button of document.querySelectorAll('.stop-button')){
@@ -1044,8 +1738,8 @@ function controls(){
   }
   const stale=!fresh||camera.stale;
   const state=lost?'Connection lost':live?(camera.stationStale?'Station: stale':stale?'Stale':'Live'):($('monitor').hidden?'Offline':'Read-only');
-  const ageText=camera.stationStale?camera.stationAge:camera.age;
-  const retained=live&&!lost&&lastFrame>0&&elapsed<5000&&(failed||elapsed>=1000||retry?.expiredByTime);
+  const ageText=camera.stationStale?ageWithLimit(camera.stationAge):camera.age;
+  const retained=live&&!lost&&lastFrame>0&&elapsed<5000&&(failed||elapsed>=1000);
   write('fresh',contact?state+' · Frame age '+ageText+' · Last contact '+ago((Date.now()-contact)/1000):'');
   show('image',fresh||retained);show('empty',!fresh&&!retained);
   $('image').classList.toggle('last-frame',!!retained);
@@ -1063,7 +1757,8 @@ function controls(){
   const reviewing=pending;
   const prompt=live&&!sharing&&!critical&&!moving&&!stopping&&!reviewing;
   $('caption').disabled=!prompt||!!retry?.until;
-  const model=modelDisplay(verified||$('name').value||defaultModelId);
+  const suggested=live&&!modelReady?quickEntries()[0]:null;
+  const model=modelReady?modelDisplay(verified):suggested?entryName(suggested):'a model';
   const expired=$('answer').hasAttribute('data-expired');
   if(expired&&$('answer').dataset.expired!==String(modelReady)+'/'+sharing){
     $('answer').dataset.expired=String(modelReady)+'/'+sharing;expiryCopy();
@@ -1087,23 +1782,25 @@ function clear(){
 }
 function shareText(){
   const describe=(...lines)=>{for(const id of ['sharing','modelSharing'])$(id).replaceChildren(...lines.map((line,i)=>node(i?'span':'strong',line)))};
-  write('verifiedModel',verified?'Verified model · '+verified:'');
   if(!verified){
     describe('Configure a model first to preview what will be shared.');
     return;
   }
   const source=caps.measurement_source==='fixture'?'Simulated owner':caps.simulated?'Simulation':'Real robot';
-  const destination=isCodex()?'OpenAI':choice()==='local'?'Local on this computer':$('endpoint').value;
-  describe('Share with '+verified+' · '+friendlyDestination(destination),
+  const active=entries().find(e=>isPlanner(e)&&samePlanner(e));
+  const destination=isCodex()?'OpenAI':loopback(config().endpoint)?'This computer':active?.image_destination||config().endpoint;
+  const name=modelDisplay(verified);
+  describe('Share with '+name+' · '+friendlyDestination(destination),
     source+' · One '+titleCase($('camera').value)+' image, camera ID, provenance, instruction, tools and response format per request. This session only. Stop clears sharing.');
-  write('sharing','Share one '+titleCase($('camera').value)+' image per request with '+verified+' · '+friendlyDestination(destination));
+  $('sharing').replaceChildren('Share one '+titleCase($('camera').value)+' image per request with ',
+    name.length<=22?node('span',name,'share-name'):name,' · '+friendlyDestination(destination));
   $('sharing').title=$('modelSharing').innerText||destination;
 
 }
 $('robot').onclick=()=>{openDialog('connect');discover()};
 $('model').onclick=$('configure').onclick=()=>{
   if(!live){$('robot').click();return}
-  write('modelStatus',modelReady?'':$('model').title);
+  write('modelStatus',modelReady?'Verified · in use':$('model').title);
   panel('config',$('config').hidden);controls();
 };
 async function check(){
@@ -1116,47 +1813,17 @@ async function check(){
     if(modelReady){verified=m.selected_model||m.model;
       const spec={...config(),model:verified};
       syncChecked(m);rememberChecked(spec);unavailableChoice=''}
-    else {unavailableChoice=choice();checkedModels.delete(modelKey(config()))}
+    else {unavailableChoice=modelKey(config());checkedModels.delete(modelKey(config()))}
     if(!modelReady)notice(m.diagnostic||(isCodex()?'Check Codex sign-in and model access.':'Check the model ID and inference URL.'));
     if(!modelReady)panel('config',true);
   }finally{
     if(station===generation){
       busy=false;
-      pill('model',modelReady?'Ready · '+verified:'Unavailable',modelReady);
+      pill('model',modelReady?'Ready · '+modelDisplay(verified):'Unavailable',modelReady);
       shareText();controls();
     }
   }
 }
-$('settings').onsubmit=handle(async()=>{
-  if(!live||moving||busy||stopping||lost||critical||$('saveModel').disabled)return;
-  const epoch=actionEpoch,version=generation,selection=++modelEpoch;
-  busy=true;modelReady=false;verified='';clear();shareText();
-  try{
-    const spec=config(),cached=checkedModels.get(modelKey(spec)),changed=JSON.stringify(spec)!==savedModel;
-    const saved=await post('model',spec);
-    if(epoch!==actionEpoch)return;
-    savedModel=JSON.stringify(spec);
-    if(cached&&changed&&verifiedReply(saved,spec)){
-      syncChecked(saved);modelReady=true;verified=spec.model;unavailableChoice='';pill('model','Verified',true);shareText();
-      // Refresh the candidate without blocking a station-confirmed switch.
-      const key=modelKey(spec);
-      post('model/check',spec,40000).then(reply=>{
-        if(version!==generation||epoch!==actionEpoch||selection!==modelEpoch||modelKey(config())!==key||!modelReady)return;
-        if(verifiedReply(reply,spec))rememberChecked(spec);
-        else{checkedModels.delete(key);$('settings').oninput()}
-      }).catch(()=>{});
-    }else await check();
-    if(epoch===actionEpoch&&modelReady)panel('config',false);
-  }finally{if(version===generation){busy=false;controls()}}
-});
-$('settings').oninput=()=>{
-  modelEpoch++;
-  const version=generation;
-  if(sharing||pending)post('consent',{cameras:[],data}).catch(()=>{
-    if(version===generation)notice('Reconnect to confirm consent was cleared.');
-  });
-  clear();verified='';modelReady=false;shareText();pill('model','Unsaved');controls();
-};
 $('modelConsent').onchange=()=>{ $('consent').checked=$('modelConsent').checked;$('consent').dispatchEvent(new Event('change')) };
 $('consent').onchange=handle(async()=>{
   const epoch=actionEpoch,version=generation;
@@ -1176,14 +1843,57 @@ $('consent').onchange=handle(async()=>{
 $('camera').onchange=handle(async()=>{
   const version=generation;
   lastFrame=stamp=0;busy=true;clear();show('correct',false);
-  renderCameras();shareText();
+  catalogTicket++;catalogHiddenTicket++;catalogLoading=false;catalog=null;
+  renderCameras();catalogChanged();shareText();
   try{await post('consent',{cameras:[],data})}
-  finally{if(version===generation){busy=false;controls();frame()}}
+  finally{if(version===generation){busy=false;controls();frame();loadCatalog()}}
 });
 // Only one thumbnail request at a time. The primary never waits on it.
 const thumbnails=new Map(), proofs=new Map();
 const defaultPipMs=2300;
 let thumbnailBusy=false,nextTile=0,pipRtt=0,pipTimer;
+// Only a small, labeled preview survives a reload in this tab. It cannot renew
+// a camera stamp, satisfy a readiness check, or be submitted as a capture.
+const tileCacheKey='roborun.reload-tiles';
+const tileScope=()=>JSON.stringify([base,caps?.instance,caps?.profile,caps?.simulated]);
+let reloadTiles;
+try{
+  const saved=sessionStorage.getItem(tileCacheKey);
+  sessionStorage.removeItem(tileCacheKey);
+  if(saved&&performance.getEntriesByType('navigation')[0]?.type==='reload')reloadTiles=JSON.parse(saved);
+}catch{/* A private tab may block storage. */}
+function rememberTiles(){
+  if(!live||lost||critical||!caps?.instance)return;
+  const images=[];
+  try{
+    for(const [id,{img,last,stamp}] of thumbnails){
+      if(!stamp||!last||img.hidden||!img.naturalWidth||performance.now()-last>12000)continue;
+      const canvas=document.createElement('canvas'),scale=Math.min(1,280/img.naturalWidth,210/img.naturalHeight);
+      canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(img.naturalHeight*scale);
+      canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+      images.push([id,canvas.toDataURL('image/jpeg',.78)]);
+    }
+    if(images.length)sessionStorage.setItem(tileCacheKey,JSON.stringify({scope:tileScope(),at:Date.now(),images}));
+  }catch{/* The next page can always wait for new frames. */}
+}
+// Browser-initiated reloads can skip the Navigation API's navigate event.
+let leavingTab=false;
+window.navigation?.addEventListener('navigate',event=>{
+  leavingTab=event.navigationType!=='reload';
+  event.signal.addEventListener('abort',()=>{leavingTab=false},{once:true});
+});
+window.addEventListener('pagehide',event=>{if(!leavingTab&&!event.persisted)rememberTiles()});
+function restoreTiles(){
+  const saved=reloadTiles;reloadTiles=null;
+  if(!caps.instance||saved?.scope!==tileScope()||Date.now()-saved.at>30000||!Array.isArray(saved.images))return;
+  for(const item of saved.images){
+    if(!Array.isArray(item))continue;
+    const [id,src]=item,entry=thumbnails.get(id);
+    if(!entry||entry.stamp||entry.tile.classList.contains('offline')||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(src))continue;
+    entry.cached=true;entry.img.src=src;entry.img.hidden=false;
+    updateTile(id,entry);
+  }
+}
 function scheduleThumbnail(delay=defaultPipMs){
   clearTimeout(pipTimer);
   pipTimer=setTimeout(refreshThumbnail,delay);
@@ -1195,7 +1905,9 @@ function dropTiles(){
 }
 function updateTile(id,entry){
   const {tile,img,toggle}=entry,offline=tile.classList.contains('offline');
-  const waiting=!offline&&(img.hidden||!entry.last);
+  const cached=entry.cached&&!offline;
+  const waiting=!offline&&!cached&&(img.hidden||!entry.last);
+  tile.classList.toggle('cached',!!cached);
   const dim=tile.classList.contains('dark'),stale=cameraState(id).stationStale;
   const collapsed=!offline&&(waiting||dim)&&!entry.expanded;
   tile.classList.toggle('waiting',waiting);
@@ -1204,7 +1916,7 @@ function updateTile(id,entry){
   toggle.hidden=offline||!waiting&&!dim&&!entry.expanded;
   toggle.textContent=entry.expanded?'Collapse':'Show anyway';
   toggle.setAttribute('aria-pressed',String(!!entry.expanded));
-  const state=lost?'Connection lost':offline?'Offline':stale?'Station: stale · '+cameraState(id).stationAge:waiting?'Waiting':dim?'Dark':'';
+  const state=lost?'Connection lost':offline?'Offline':stale?'Station: stale · '+ageWithLimit(cameraState(id).stationAge):waiting?'Waiting':dim?'Dark':cached?'Last frame':'';
   tile.classList.toggle('station-stale',stale);
   tile.querySelector('.tile-label').textContent=titleCase(id)+(state?' · '+state:'');
 }
@@ -1248,7 +1960,8 @@ function renderCameras(){
     };
     entry.tile.classList.toggle('offline',offline);
     entry.tile.title=c.id+(offline?' · Offline':' · Switch camera');
-    if(offline||(!entry.held&&performance.now()-entry.last>12000))entry.img.hidden=true;
+    if(offline)entry.cached=false;
+    if(offline||(!entry.cached&&!entry.held&&performance.now()-entry.last>12000))entry.img.hidden=true;
     updateTile(c.id,entry);
   }
 }
@@ -1295,13 +2008,17 @@ async function frame(secondary){
     const age=Number(header('Frame-Age-Ms')||0)+performance.now()-started;
     if(!Number.isFinite(age)||age<0||age>=3000)return;
     const target=entry?entry.img:$('image');
-    if(target===$('image'))target.style.setProperty('--ar',img.naturalWidth/img.naturalHeight);
+    if(target===$('image')){
+      const aspect=img.naturalWidth/img.naturalHeight;
+      target.style.setProperty('--ar',aspect);
+      $('stage').style.setProperty('--feed-ar',aspect);
+    }
     URL.revokeObjectURL(target.src);target.src=url;target.hidden=false;url=null;
     card.width=img.naturalWidth;card.height=img.naturalHeight;
     const calibration=typeof card.calibration==='string'?card.calibration:card.calibration?'metadata available':'unavailable';
     const proof=cam+' · '+img.naturalWidth+' × '+img.naturalHeight+' · '+(caps.simulated?'Rendered':(card.pose_verified?'Pose available':'Pose unverified')+' · Calibration '+calibration)+' · '+captured+' ns · SHA-256 '+digest;
     proofs.set(cam,proof);
-    if(entry){entry.stamp=captured;entry.last=performance.now();return}
+    if(entry){entry.cached=false;entry.stamp=captured;entry.last=performance.now();return}
     stamp=captured;lastFrame=performance.now();contact=new Date();frameAge=age;
     if($('telemetry').open)renderCameras();
     else write('capture',proof);
@@ -1689,8 +2406,16 @@ function drawPose(t,gate){
   }
   $('poseViz').setAttribute('viewBox','0 0 288 '+height);
 }
-function freshAge(age){return Number.isFinite(age)&&age>=0&&age<.5}
-function ageLabel(age){return (Math.floor(age*10)/10).toFixed(1)+' s'}
+function cameraLimit(){
+  const limit=caps?.camera_stale_after_s;
+  return Number.isFinite(limit)&&limit>0?limit:null;
+}
+function freshAge(age){return Number.isFinite(age)&&age>=0&&age<Math.min(.5,cameraLimit()??.5)}
+function ageWithLimit(value){
+  const limit=cameraLimit();
+  return value+(limit==null?'':' · limit '+(limit<.1?formatLatency(limit*1000):limit+' s'));
+}
+function ageLabel(age){return age<.1?formatLatency(age*1000):(Math.floor(age*10)/10).toFixed(1)+' s'}
 function ago(age){return age<1?'just now':Math.floor(age)+' s ago'}
 function poseStatus(camera){
   const age=(performance.now()-poseTime)/1000;
@@ -1708,14 +2433,14 @@ function poseStatus(camera){
 const fixed=(n,d)=>(Number(n.toFixed(d))||0).toFixed(d);
 const withoutSide=s=>String(s).replace(/^(left|right)(?:\s*[:·])?\s+/i,'');
 function reasonText(s){
-  return titleCase(withoutSide(unitText(s)).replace(/\bJ(\d+)\b/gi,'Joint $1')
+  return titleCase(withoutSide(humanReason(s)).replace(/\bJ(\d+)\b/gi,'Joint $1')
     .replace(/[-−]?\d+(?:\.\d+)?\s*mm\b/gi,n=>{
       const mm=parseFloat(n.replace('−','-'));
       return mm===-35?'−35 mm':distance(mm).replace(/^\+/,'');
     }));
 }
 function poseReadings(t,gate){
-  const rows=[],issues=[],headers=[];
+  const rows=[],issues=[],headers=[],compactRows=[];
   const arms=gate?.joint_diagnostics||{}, transport=gate?.transport||{};
   for(const side of ['right','left'].filter(side=>arms[side]||transport[side]||gate?.arm_interlocks?.[side])){
     const m=transport[side],g=arms[side]?.geometry,mm=clearance(g);
@@ -1724,11 +2449,16 @@ function poseReadings(t,gate){
     const reason=gate.arm_interlocks?.[side]?.[0]||(check?'J'+check.joint+' out of limits':!canOK?'Check motor feedback':g?.state!=='measured'?'Geometry unverified':mm<0?'Below table reference':'');
     const fault=!!reason,tone=fault?'warn':'good';
     const can=m?'CAN '+String(m.can).toUpperCase()+' · '+m.fresh+'/'+m.total:'No CAN data';
+    const compactRow=node('div','','arm-glance');
+    const note=mm!=null&&mm< -35&&/35/.test(reason)?'under −35 mm':
+      fault?'Needs review':canOK?'CAN OK':'Check feedback';
+    compactRow.append(node('i','','dot '+tone),node('span',titleCase(side)),node('strong',distance(mm),tone),node('span','· '+note));
+    compactRows.push(compactRow);
     const row=node('div','','reading');
     row.append(node('i','','dot '+tone),titleCase(side),node('strong',distance(mm),tone),node('span',can));
     if(reason){
       const summary=mm!=null&&mm< -35&&/clearance/i.test(reason)&&/35/.test(reason)?'Table clearance '+distance(mm)+' · under −35 mm':reasonText(reason);
-      const detail=node('span',summary,'arm-reason warn');detail.title=reason;row.append(detail);
+      const detail=node('span',summary,'arm-reason warn');detail.title=humanReason(reason);row.append(detail);
     }
     const header=node('div','','arm-summary');
     const verdict=node('strong',titleCase(side)+' · '+(fault?'Needs review':'Checks pass'),tone);
@@ -1743,6 +2473,12 @@ function poseReadings(t,gate){
     if(mm<0)issues.push(titleCase(side)+' clearance '+distance(mm));
     else if(fault)issues.push(titleCase(side)+' arm check');
   }
+  const compactStatus=node('div','','arm-summary-mobile');
+  const heading=node('div','','row');
+  heading.append(node('small','Robot status'),node('span',modeLabel(),'hint'));
+  compactStatus.append(heading,...compactRows);
+  $('armBand').replaceChildren(compactStatus);
+  show('armBand',compactRows.length>0);
   $('armHeader').replaceChildren(...headers);
   $('operatorArms').replaceChildren(...headers.map(el=>el.cloneNode(true)));
   if(!rows.length){
@@ -1774,6 +2510,7 @@ function feedback(s){
   }
   poseTime=performance.now();
   caps.ready=s.ready;caps.readiness_reason=s.readiness_reason;
+  caps.camera_stale_after_s=s.camera_stale_after_s??caps.camera_stale_after_s;
   caps.describe_allowed=s.describe_allowed??s.scene_allowed??caps.describe_allowed;
   caps.pose_revision=s.pose_revision??s.revision;
   caps.revision=s.revision;caps.ok=s.ok;moving=!!s.moving||activeRun(current)&&current.task_id!==stoppedTask;lost=false;
@@ -1786,7 +2523,7 @@ function feedback(s){
   const cameraTime=c=>{
     const age=c.age_s,known=Number.isFinite(age);
     if(c.state!=='streaming')return known?'Last frame '+(age>=60?Math.floor(age/3600)+' h '+Math.floor(age%3600/60)+' min':ageLabel(age))+' ago':'—';
-    return [known?ageLabel(age):'',Number.isFinite(c.fps)?fixed(c.fps,1)+' fps':''].filter(Boolean).join(' · ')||'—';
+    return [known?(cameraState(c.id).stationStale?ageWithLimit(ageLabel(age)):ageLabel(age)):'',Number.isFinite(c.fps)?fixed(c.fps,1)+' fps':''].filter(Boolean).join(' · ')||'—';
   };
   grid('cameraHealth',[['Camera','Stream','Age / rate','Resolution'],...caps.cameras.map(c=>[
     titleCase(c.id),titleCase(c.state||'Available'),cameraTime(c),c.width&&c.height?c.width+' × '+c.height:'—'
@@ -1802,11 +2539,15 @@ function feedback(s){
   caps.joint_limits=s.joint_limits??s.telemetry?.joint_limits;
   if(retry&&(!s.ok||s.ready===false||!cameraReady(retry)))retry.since=0;
   caps.compatible_models=s.compatible_models??caps.compatible_models;
+  if(s.catalog_etag&&s.catalog_etag!==summaryTag&&!catalogBusy&&!scanPending&&!catalogLoading){
+    summaryTag=s.catalog_etag;loadCatalog();
+  }
   drawPose(s.telemetry||{},gate);
   executionProgress(current,s.telemetry);
   write('mode',modeLabel());
   show('gate',!!gate);show('checks',!!(gate?.joint_diagnostics||gate?.recovery));
-  const advisory=(gate?.advisories||[]).filter(a=>typeof a==='string'&&a.trim());
+  stationDescriptions(gate);
+  const advisory=(gate?.advisories||[]).filter(a=>typeof a==='string'&&a.trim()).map(humanReason);
   if(!advisory.length&&gate?.tactile==='unplugged')advisory.push('Tactile sensor unplugged');
   const issues=poseReadings(s.telemetry||{},gate);
   const failed=caps.cameras.some(c=>c.state==='failed');
@@ -1830,7 +2571,7 @@ function feedback(s){
     const arms=Object.entries(gate.joint_diagnostics||{});
     const reasons=[];
     const group=(label,list)=>{
-      const unique=list?.filter(s=>!redundant(s));
+      const unique=[...new Set(list?.filter(s=>!redundant(s)).map(humanReason))];
       if(unique?.length)reasons.push(label+' · '+unique.join(' · '));
     };
     const redundant=s=>/clearance.*mm/i.test(s)&&arms.some(([side,r])=>
@@ -1846,10 +2587,10 @@ function feedback(s){
     $('geometry').replaceChildren(...arms.filter(([side,r])=>{
       const detail=r.geometry?.detail;
       return detail&&!redundant(side+' '+detail)&&!gate.arm_interlocks?.[side]?.some(reason=>withoutSide(reason)===withoutSide(detail))&&
-        !reasons.some(text=>text.includes(detail));
-    }).map(([side,r])=>node('div',titleCase(side)+' · '+withoutSide(r.geometry.detail),r.geometry.state!=='measured'?'warn':'')));
+        !reasons.some(text=>text.includes(humanReason(detail)));
+    }).map(([side,r])=>node('div',titleCase(side)+' · '+withoutSide(humanReason(r.geometry.detail)),r.geometry.state!=='measured'?'warn':'')));
     $('diagnosis').replaceChildren(...arms.map(([side,r])=>{
-      const section=node('div',titleCase(side)+(r.detail&&!redundant(side+' '+r.detail)?' · '+r.detail:''));
+      const section=node('div',titleCase(side)+(r.detail&&!redundant(side+' '+r.detail)?' · '+humanReason(r.detail):''));
       const joints=node('div','','joints mono');
       const limits=jointData(s.telemetry||{},r,side);
       limits.forEach((limit,i)=>{
@@ -1860,7 +2601,7 @@ function feedback(s){
       });
       section.append(joints);return section;
     }));
-    $('recovery').replaceChildren(...(gate.recovery||[]).map(text=>node('li',unitText(text))));
+    $('recovery').replaceChildren(...(gate.recovery||[]).map(text=>node('li',humanReason(text))));
   }
   if(!critical&&!moving&&!stopShown&&!['Unknown','Failed'].includes($('motion').textContent))write('motion','');
   write('sensors',telemetry(s.telemetry||{}));controls();
@@ -1905,7 +2646,7 @@ function connectionMessage(base,reached){
     'Connection lost · '+address+'. Check the station address and connection, then choose Retry.';
 }
 function disconnect(reached=false){
-  draft(true);checkedModels.clear();
+  draft(true);checkedModels.clear();resetCatalog();
   if(caps?.commissioned&&live){
     if(!lost){actionEpoch++;statusEpoch++}
     lost=true;renderCameras();modelReady=false;verified='';shareText();
@@ -1933,7 +2674,7 @@ async function connectStation(){
   if((moving||busy||stopping)&&live)throw Error("Stop motion before switching stations.");
   const address=addressOf($('url').value);
   if(live&&!lost&&address===base){$('connect').close();return}
-  evalTab='policies';evalSource='simulated';savedModel='';$('detected').replaceChildren();
+  evalTab='policies';evalSource='simulated';resetCatalog();
   draft(true);describeDraft=null;draftStation=address;$('instruction').value='';draft(false);resizeInput();
   checkedModels.clear();evalData=null;drops=0;loopComplete=false;write('readinessDetail','');
   if(live&&address!==base&&query.has('station'))history.replaceState(null,'',location.pathname);
@@ -1943,7 +2684,6 @@ async function connectStation(){
   trail.length=0;attendanceEnded=stoppedTask=null;stopShown=false;poseTime=0;
   unavailableChoice='';requestFacts.clear();clearHistory();write('modelName','Choose model');
   stopSnapshot=null;lost=false;verified='';warning=dismissed=errorText='';caps=null;dropTiles();
-  $('name').value=defaultModelId;$('protocol').value='codex';$('endpoint').value='';
   $('runs').replaceChildren();$('search').value='';show('historyEmpty',true);
   $('camera').replaceChildren();$('operator').close();
   URL.revokeObjectURL($('image').src);$('image').removeAttribute('src');
@@ -1991,13 +2731,13 @@ async function connectStation(){
     }
     $('tools').replaceChildren(...caps.tools.map(t=>{
       const p=document.createElement('p');
-      p.append(node('span',t.name,'mono'),node('span',[toolLabel(t),unitText(t.description||''),toolRanges(t)].filter(Boolean).join(' · ')));
+      p.append(node('span',t.name,'mono'),node('span',toolDescription(t)));
       return p;
     }));
     $('toolList').replaceChildren(...caps.tools.map(t=>{
       const row=node('button');
       row.onclick=()=>insertPrompt(toolLabel(t)+' …');
-      row.append(node('span',t.name,'mono'),node('span',[toolLabel(t),toolRanges(t)].filter(Boolean).join(' · ')));
+      row.append(node('span',t.name,'mono'),node('span',toolDescription(t)));
       return row;
     }));
     if(!caps.tools.length)write('toolList','No tools available.');
@@ -2012,7 +2752,7 @@ async function connectStation(){
       $('primitive').onchange();
     }
     pill('robot','Connected',true);$('connect').close();show('work',true);show('agentDetails',true);
-    emergency(false);$('stop').disabled=false;live=true;feedback(caps);frame();loadEvals();
+    emergency(false);$('stop').disabled=false;live=true;feedback(caps);restoreTiles();frame();loadEvals();loadCatalog();
   }catch{
     if(version!==generation)return;
     disconnect();
@@ -2030,13 +2770,12 @@ async function connectStation(){
   try{m=await api('agent/model')}catch(error){if(version===generation)notice(error);return}
   if(epoch!==actionEpoch)return;
   syncChecked(m);
-  $('endpoint').value=m.endpoint||'';$('name').value=m.model||defaultModelId;$('protocol').value=m.protocol||'codex';
-  savedModel=m.model?JSON.stringify(config()):'';
+  selectedSpec=m.model?plannerSpec(m):null;
   verified='';controls();
   shareText();
-  if(m.model){
+  if(m.model&&selectedSpec){
     if(verifiedReply(m,config())&&checkedModels.has(modelKey(config()))){
-      verified=m.model;modelReady=true;pill('model','Verified',true);shareText();controls();return;
+      acceptSelection(m,config());controls();return;
     }
     try{await check()}catch(error){if(version===generation&&epoch===actionEpoch)notice(error)}
   }else pill('model','Not checked');
@@ -2163,7 +2902,7 @@ function rollout(r){
   return {title:'Rollout · '+name+(arm?' arm':'')+' · '+label,chips:[
     end?.tool_xyz_m?name+' tool → '+xyzText(end.tool_xyz_m):'',
     Number.isFinite(end?.gripper_rad)?'Gripper '+degrees(end.gripper_rad):'',
-    label+(Number.isFinite(duration)&&duration>0?' · '+duration+' s':'')].filter(Boolean)};
+    label+(Number.isFinite(duration)&&duration>0?' · '+(duration<1?formatLatency(duration*1000):duration+' s'):'')].filter(Boolean)};
 }
 function measuredChips(r){
   const result=[],a=r.before,b=r.measured;
@@ -2287,7 +3026,10 @@ function display(r,propose=false){
     if(closed&&['done','stopped'].includes(r.state)&&!noChange(r))chips.unshift(chips.length?'Measured':'Measurement unavailable');
     $('deltas').replaceChildren(...chips.map(text=>node('span',text,'chip')));
     $('deltas').toggleAttribute('data-outcome',closed);
-    for(const chip of $('deltas').children)chip.toggleAttribute('data-changed',true);
+    for(const chip of $('deltas').children){
+      chip.toggleAttribute('data-changed',true);
+      if(/^[XYZ] /.test(chip.textContent))chip.dataset.axis=chip.textContent[0];
+    }
     if(info.points.length)details.push(info.points.map(xyzText).join(' → '));
     if(r.preview?.tool_pos_m)details.push('Tool XYZ · '+xyzText(r.preview.tool_pos_m));
     if(r.preview?.summary)details.push(unitText(r.preview.summary));
@@ -2403,7 +3145,7 @@ function cancelRetry(){
   if(live&&!critical&&!lost)pill('robot',waitingForFeedback()?'Waiting':'Connected',!waitingForFeedback());
 }
 function heldDetail(job){
-  const age=job.cameraIssue?'Station frame age · '+cameraState(job.named).stationAge+'. ':'';
+  const age=job.cameraIssue?'Station frame age '+ageWithLimit(cameraState(job.named).stationAge)+'. ':'';
   return age+'Your request is kept.'+(job.noImage?' No image was sent.':'');
 }
 function cameraReady(job){
@@ -2452,10 +3194,20 @@ $('cameraHelp').onclick=()=>{
 };
 // While feedback is missing, ambiguity must never turn a command into image sharing.
 function visualQuestion(text){
-  const words=text.normalize('NFKC').toLowerCase().trim().replaceAll('_',' ').replace(/\s+/g,' ');
-  if(!words||!(/\?$/.test(words)||/^(what|where|how|why|who|which|is|are|do|does|can you see|describe|list|count|tell me|show me|explain|identify|read)\b/.test(words)))return false;
-  if(/\b(?:lift|mov|rais|lower|turn|driv|push|pull|pick|grab|plac|rotat|open|clos|grip|reach|forward|back|nudg|step|tilt|pan|slid|extend|retract|hom[ei]|park|reset|jog|releas|grasp|roll|drop|spin|shift|adjust|actuat|activat|execut|start|begin|run|press|carry|set|stop|chang|point|pivot|swing|revers|approach|send|align|bend|twist|squeez|drove|driven|took|bring|walk|travel|reposition|return|initiat|accelerat)\w*|\b(?:go|goes|going|gone|went)\b/.test(words))return false;
-  return !caps?.tools?.some(t=>t.name&&words.includes(t.name.toLowerCase().replaceAll('_',' ')));
+  // A single visual question must match in full. Unsupported wording stays local.
+  const raw=text.normalize('NFKC').trim().toLowerCase();
+  if(!raw||raw.length>220||/[\r\n]/.test(raw))return false;
+  const words=raw.replace(/^what['’]s\b/,'what is').replace(/\s+/g,' ').replace(/^please /,'').replace(/[?.]$/,'').trim();
+  if(!/^[a-z ]+$/.test(words)||caps?.tools?.some(t=>t.name&&(' '+words+' ').includes(' '+t.name.toLowerCase().replaceAll('_',' ')+' ')))return false;
+  if(/^(what (can|do) you see|what does the (camera|image|picture|photo) show|what is (this|that|visible|shown))$/.test(words))return true;
+  const start=/^(?:describe|list|count|identify|read|show me|tell me about|what (?:is|are|can you see|do you see)|where (?:is|are)|what colou?rs? (?:is|are)|which|how many|can you see|do you see|is there|are there|is|are)\s+(.+)$/.exec(words);
+  if(!start)return false;
+  const tail=start[1].split(' ');
+  // Restrict the object and location vocabulary too. A command after a visual prefix
+  // must not inherit the permission to transmit a frame.
+  const noun=/^(?:scenes?|views?|images?|pictures?|photos?|frames?|cameras?|workspaces?|tables?|tabletops?|surfaces?|desks?|floor|ground|walls?|shel(?:f|ves)|robots?|rovers?|arms?|tools?|grippers?|jaws?|hands?|wheels?|objects?|items?|obstacles?|obstructions?|blocks?|cubes?|box(?:es)?|balls?|cups?|mugs?|cans?|bottles?|plates?|bowls?|containers?|bins?|toys?|books?|cables?|wires?|buttons?|lights?|signs?|text|labels?|words?|letters?|numbers?|colou?rs?|shapes?|people|person|things?|markers?|targets?|background|foreground|surroundings|center|centre|edge)$/;
+  const modifier=/^(?:a|an|the|this|that|these|those|my|your|any|all|both|other|there|is|are|visible|shown|current|clear|empty|obstructed|on|in|of|at|by|under|above|below|behind|next|to|near|around|beside|between|from|inside|outside|through|front|top|right|left|bottom|wrist|red|orange|yellow|green|blue|purple|pink|black|white|gray|grey|brown|silver|small|large|big|round|square|tall|short|dark|bright)$/;
+  return tail.some(word=>noun.test(word))&&tail.every(word=>noun.test(word)||modifier.test(word));
 }
 function holdDraft(text){
   return !!text.trim()&&!visualQuestion(text);
@@ -2520,7 +3272,9 @@ function retryTick(){
   const now=performance.now();
   if(!retryValid(job)){cancelRetry();controls();return}
   const recovered=!(job.mode==='describe'&&(caps.describe_allowed===false||caps.scene_allowed===false))&&!document.hidden&&!busy&&!pending&&caps.ok&&caps.ready!==false&&poseTime>job.failedAt&&now-poseTime<=2000&&cameraReady(job);
-  const title=recovered?(job.cameraIssue?titleCase(job.named)+' camera is live again':'Robot feedback restored'):job.title;
+  const timedOut=job.expiredByTime||job.until&&now>=job.until;
+  const title=recovered?(job.cameraIssue?titleCase(job.named)+' camera is live again':'Robot feedback restored'):
+    timedOut?'Stopped waiting for '+(job.cameraIssue?titleCase(job.named):'robot feedback'):job.title;
   if($('activityTitle').textContent!==title){write('activityTitle',title);$('activityTitle').title=title}
   const detail=(job.cameraIssue&&drops>1?titleCase(job.named)+' camera dropped '+drops+' times. ':'')+
     heldDetail(job);
@@ -2561,7 +3315,7 @@ function requestFailure(error,gap,request){
   panel('config',false);
   if(code==='consent_missing')clear();
   if(code==='model_unavailable'){
-    unavailableChoice=choice();clear();modelReady=false;verified='';shareText();pill('model','Unavailable');
+    unavailableChoice=modelKey(config());clear();modelReady=false;verified='';shareText();pill('model','Unavailable');
     write('modelStatus',body);panel('config',true);
   }
   resetPreview();show('activity',true);show('unverified',false);
@@ -2740,6 +3494,7 @@ function executionProgress(run,telemetry){
     .sort((a,b)=>Math.abs(target[b])-Math.abs(target[a]))[0];
   if(axis==null||!Number.isFinite(start?.[axis])||!Number.isFinite(now?.[axis]))return;
   const moved=(now[axis]-start[axis])*1000,goal=target[axis];
+  box.dataset.axis='XYZ'[axis];
   box.querySelector('span').textContent='XYZ'[axis]+' '+signed(moved)+' of '+fixed(goal,1).replace(/\.0$/,'').replace('-','−')+' mm';
   box.querySelector('progress').value=Math.max(0,Math.min(1,moved/goal));
   box.hidden=false;
@@ -2814,16 +3569,17 @@ function review(run){
     }).join('\n'));
   }else if(!single&&run.plan)write('tracking',feedbackText(run)||'Station plan · '+runLabel(run));
   const digest=f=>f?.sha256||f?.frame_sha256||f?.digest;
-  const duplicate=digest(run.frames.before)&&digest(run.frames.before)===digest(run.frames.after);
   const seen=new Set();
-  $('frames').replaceChildren(...Object.entries(run.frames).filter(([,f])=>{
+  const captures=Object.entries(run.frames).filter(([,f])=>{
+    if(!f?.url)return false;
     const key=digest(f)||f.url;
     if(seen.has(key))return false;
     seen.add(key);return true;
-  }).map(([name,f])=>{
+  });
+  $('frames').replaceChildren(...captures.map(([name,f])=>{
     const figure=document.createElement('figure'),img=new Image(),caption=document.createElement('figcaption');
     img.onerror=()=>{img.hidden=true};img.crossOrigin='anonymous';img.alt=run.camera+' '+name+' motion';img.src=base+f.url;
-    caption.textContent=(duplicate&&name==='before'?'Before & after':titleCase(name))+(run.camera?' · '+titleCase(run.camera):'');
+    caption.textContent=(captures.length===1?'Recorded frame':titleCase(name))+(run.camera?' · '+titleCase(run.camera):'');
     caption.title=[f.sha256,f.stamp!=null?f.stamp+' ns':''].filter(Boolean).join(' · ');
     figure.append(img,caption);return figure;
   }));
@@ -2921,6 +3677,7 @@ operation('replay',({rows})=>{
   if(!rows?.length)throw Error('No replay frames were recorded.');
   const slider=$('timeline');
   slider.max=rows.length-1;slider.value=0;
+  slider.hidden=slider.parentElement.hidden=rows.length===1;
   slider.oninput=()=>{
     const row=rows[slider.value];
     $('recorded').onload=()=>{
@@ -2931,11 +3688,14 @@ operation('replay',({rows})=>{
     $('recorded').src='data:image/jpeg;base64,'+row.front_jpeg;
     const elapsed=row.sim_time_s-rows[0].sim_time_s;
     const offset=(row.capture_monotonic_ns-rows[0].capture_monotonic_ns)/1e9;
-    const timing=row.label?[titleCase(row.label),Number.isFinite(offset)?'+'+offset.toFixed(2)+' s':'']:
-      [Number.isFinite(elapsed)?elapsed.toFixed(2)+' s':'',telemetry(row)];
-    write('metrics',['Frame '+(1+Number(slider.value))+' of '+rows.length,...timing].filter(Boolean).join(' · '));
+    const timing=row.label?[titleCase(row.label),Number.isFinite(offset)?'+'+formatLatency(offset*1000):'']:
+      [Number.isFinite(elapsed)?formatLatency(elapsed*1000):'',telemetry(row)];
+    write('metrics',rows.length===1?['Recorded frame',selectedRun?.camera?titleCase(selectedRun.camera):''].filter(Boolean).join(' · '):
+      ['Frame '+(1+Number(slider.value))+' of '+rows.length,...timing].filter(Boolean).join(' · '));
   };
-  show('frames',false);show('player',true);write('replay','Show captures');slider.oninput();slider.focus({preventScroll:true});$('player').scrollIntoView({block:'nearest'});
+  show('frames',false);show('player',true);write('replay','Show captures');slider.oninput();
+  if(!slider.hidden)slider.focus({preventScroll:true});
+  $('player').scrollIntoView({block:'nearest'});
 });
 $('take').onclick=()=>{
   $('correct').dataset.revision=caps.revision;
@@ -2996,40 +3756,6 @@ function validity(m){
   const eligible=m.eligible_requests??Math.max(0,m.requests-(m.readiness_drops||0));
   return eligible?m.valid_proposals+' of '+eligible:'—';
 }
-function modelStats(spec){
-  return evalData?.models?.find(m=>m.model===spec.model&&(!m.source||m.source===(caps?.simulated?'simulated':'physical'))&&
-    (!spec.endpoint||!m.endpoint||m.endpoint===spec.endpoint));
-}
-function modelCard(button,option,status,compat,selected){
-  const checked=status==='Verified',row=button.parentElement;
-  button.setAttribute('aria-pressed',String(selected));
-  const cameras=(compat?.cameras||caps?.cameras||[]).map(c=>titleCase(c.id||c)).join(', ');
-  const stat=checked&&modelStats(option);
-  const checkedInfo=checkedModels.get(modelKey(option));
-  const records=checked?summaries.filter(r=>!r.parent_id&&(r.selected_model||r.model?.model)===option.model&&
-    (!option.endpoint||option.endpoint===r.model?.endpoint)):[];
-  const facts=checked?[...requestFacts.values()].filter(f=>f.spec===modelKey(option)):[];
-  const latency=facts.at(-1)?.elapsed??stat?.last_latency_s??(stat?.last_latency_ms!=null?stat.last_latency_ms/1000:null)??
-    records.find(r=>Number.isFinite(r.latency_s))?.latency_s??checkedInfo?.latency;
-  const count=Math.max(stat?.requests??checkedInfo?.requests??0,records.length,facts.length);
-  const signature=JSON.stringify([status,cameras,modelKey(option),latency,count,evalEpoch]);
-  if(button.dataset.status===signature)return;
-  button.dataset.status=signature;
-  button.querySelector('.compat')?.remove();
-  row.querySelector('.hub-eval')?.remove();
-  const meta=node('span','','compat'),state=node('b',status);
-  state.prepend(node('i','','dot '+(checked?'good':status==='Unavailable'?'warn':'')));
-  meta.append(state);
-  if(cameras)meta.append(node('span',cameras));
-  button.append(meta);
-  if(!checked)return;
-  const timing=Number.isFinite(latency)?fixed(latency,1)+' s last':
-    Number.isFinite(stat?.median_latency_s)?fixed(stat.median_latency_s,1)+' s median':'Latency unavailable';
-  const usage=count||stat||checkedInfo?.requests!=null||evalData?.models?
-    count+' request'+(count===1?'':'s'):'Usage unavailable';
-  const link=node('button',timing+' · '+usage+' ›','hub-eval');
-  link.onclick=()=>{evalTab='models';$('evalsOpen').click()};row.append(link);
-}
 function clearComparison(){
   comparison=null;compareSource=null;
   $('compareConsent').checked=false;
@@ -3072,7 +3798,7 @@ function platformControls(locked,fresh){
   for(const el of $('columns').querySelectorAll('.use-result'))
     el.disabled=locked||!fresh||waitingForFeedback()||changed||comparison.drift||!el.valid;
 }
-function openCompare(source){
+function openCompare(source,preferred){
   if(!live||busy||moving||stopping||critical)return;
   cancelRetry();
   if(checkedModels.size<2){
@@ -3080,7 +3806,7 @@ function openCompare(source){
     panel('config',true);write('modelStatus','Check a second model to compare.');
     $('modelStatus').scrollIntoView({block:'nearest'});return;
   }
-  if(comparison&&(!source||source.id===compareSource?.id)){
+  if(!preferred&&comparison&&(!source||source.id===compareSource?.id)){
     openDialog('compareDialog');controls();return;
   }
   clearComparison();compareSource=source;
@@ -3090,9 +3816,11 @@ function openCompare(source){
   const choices=[...checkedModels.values()].filter(m=>{
     const family=({codex:'codex',local:'offline',http:'byo'})[m.key];
     const compatible=caps.compatible_models?.find(c=>c.family===family);
+    if(catalog)return entries().some(e=>isPlanner(e)&&samePlanner(e,m.spec)&&e.actions?.includes('compare')&&
+      (!e.cameras?.length||e.cameras.some(c=>(c.id||c)===(source?.camera||$('camera').value))));
     return !caps.compatible_models?.length||compatible&&(!compatible.cameras?.length||compatible.cameras.some(c=>(c.id||c)===(source?.camera||$('camera').value)));
   });
-  // Keep the station's checked order in the selection and result columns.
+  if(preferred)choices.sort((a,b)=>Number(modelKey(b.spec)===modelKey(preferred))-Number(modelKey(a.spec)===modelKey(preferred)));
   $('destinations').replaceChildren(...choices.map((entry,i)=>{
     const label=node('label','','share'),check=node('input');
     check.type='checkbox';check.checked=i<3;check.entry=entry;check.onchange=compareScope;
@@ -3197,6 +3925,8 @@ function renderComparison(batch,items){
   write('captureMeta',meta);write('compareStatus','');
   show('compareResults',true);frozenCapture(batch);comparePaths(results);
   $('columns').style.setProperty('--count',results.length);
+  const hasClearance=results.some(r=>validResult(r)&&Number.isFinite(r.clearance_mm));
+  $('columns').style.setProperty('--comparison-rows',hasClearance?9:8);
   $('columns').replaceChildren(...results.map((r,i)=>{
     const valid=validResult(r),column=node('article','','compare-column');
     column.style.setProperty('--series',series[i]);
@@ -3216,8 +3946,10 @@ function renderComparison(batch,items){
       box.append(node('small',name),value instanceof HTMLElement?value:node('span',value,cls));return box;
     };
     column.append(title,status,field(valid?'Action':'Validation',valid?action({proposal:r.action}):invalidRun(r)?validationText(r.validation_error):'—','mono'),
-      field('Change',chips),field('End clearance',valid&&Number.isFinite(r.clearance_mm)?distance(r.clearance_mm):'—'),
-      field('Latency · Destination',(Number.isFinite(r.latency_s)?fixed(r.latency_s,1)+' s':'—')+' · '+friendlyDestination(items[i]?.destination)),use,details);
+      field('Change',chips),
+      ...hasClearance?[field('End clearance',valid&&Number.isFinite(r.clearance_mm)?distance(r.clearance_mm):'—')]:[],
+      field('Latency',formatLatency(r.latency_ms??(Number.isFinite(r.latency_s)?r.latency_s*1000:null))),
+      field('Destination',friendlyDestination(items[i]?.destination)),use,details);
     return column;
   }));
   const all=results.every(validResult),keys=new Set(results.flatMap(r=>validResult(r)?Object.keys(r.action.arguments||{}):[]));
@@ -3304,8 +4036,6 @@ async function loadEvals(){
   try{result=await api('agent/evals')}catch{/* Older stations expose only History. */}
   if(version!==generation||ticket!==evalEpoch)return;
   evalData=result||null;
-  for(const row of $('detected').children)delete row.firstElementChild.dataset.status;
-  for(const b of document.querySelectorAll('.model-options button[data-status]'))delete b.dataset.status;
   if($('evals').open){
     renderEvals();
     if(!result?.policies?.length){
@@ -3494,7 +4224,7 @@ function renderEvals(){
       const name=node('strong',modelDisplay(m.model));
       name.append(node('span',[friendlyDestination(m.destination),m.source?titleCase(m.source):''].filter(Boolean).join(' · '),'hint'));
       const record=row([name,m.requests,scoreBar(validity(m),m.valid_proposals/Math.max(1,m.eligible_requests??m.requests-(m.readiness_drops||0))),
-        m.approved,m.corrected,m.rejected,Number.isFinite(m.median_latency_s)?fixed(m.median_latency_s,1)+' s':'—',m.readiness_drops]);
+        m.approved,m.corrected,m.rejected,formatLatency(Number.isFinite(m.median_latency_s)?m.median_latency_s*1000:null),m.readiness_drops]);
       if(m.valid_proposals>0&&m.valid_proposals===m.eligible_requests)record.querySelector('.score-bar').classList.add('perfect');
     }
   }

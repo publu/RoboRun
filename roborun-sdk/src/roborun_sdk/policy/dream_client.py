@@ -1,29 +1,29 @@
-"""Run a DreamLabs policy (Dream-1, `dreamlabs/dream-1-beta`, or your own fine-tune) on this robot through Roborun.
+"""Run a Dream Labs policy (Dream-1, `dream-1-beta`, or your own fine-tune) on this robot through Roborun.
 
-    pip install 'roborun-sdk[dreamlabs]'
-    roborun policy check --provider dreamlabs --model dreamlabs/dream-1-beta
-    roborun policy run --provider dreamlabs --model dreamlabs/dream-1-beta --prompt "fold the towel" --seconds 60
+    pip install 'roborun-sdk[dream]'
+    roborun policy check --provider dream --model dream-1-beta
+    roborun policy run --provider dream --model dream-1-beta --prompt "fold the towel" --seconds 60
 
-The provider drives DreamLabs' own client, `dream.DreamClient` from the `dreamlabs-client` package (Apache-2.0), and Roborun
+The provider drives Dream Labs' own client, `dream.DreamClient` from the `dreamlabs_client` package (Apache-2.0), and Roborun
 does everything around it as for any policy run: consent before anything is sent, face blur on the frames, the station's
 checks and limits on every chunk, Stop, the task record, the recording and the dataset episode.
 
-What it does with DreamLabs' client:
-- credentials the way DreamLabs documents them (DREAM_API_KEY and the DREAM_*_URL variables, else $DREAM_CREDENTIALS or
-  ~/.dreamlabs/credentials). Roborun never reads, stores or prints the key: `DreamClient()` reads it;
+What it does with Dream Labs' client:
+- credentials the way Dream Labs documents them (DREAM_API_KEY and the DREAM_*_URL variables, else $DREAM_CREDENTIALS or
+  the client credentials file). Roborun never reads, stores or prints the key: `DreamClient()` reads it;
 - the embodiment is passed explicitly, so the client never looks the model up before the run;
-- DreamLabs' client-side recorder is off unless you pass `--option record=true`;
-- the client's log goes to log/policy/<id>/provider/dreamlabs-log unless you set DREAM_LOG or DREAM_LOG_DIR.
+- Dream Labs' client-side recorder is off unless you pass `--option record=true`;
+- the client's log goes to log/policy/<id>/provider/dream-log unless you set DREAM_LOG or DREAM_LOG_DIR.
 
 Options (`--option k=v`): timeout_ms (10000), obs_window (9), obs_fps (5), action_hz (30), execution_horizon (30),
 sync_above_ms (3000), record (false), frame_size (320x176), embodiment (a fine-tune's embodiment.json from `roborun
-dreamlabs export`).
+dream export`).
 
 dream-1-beta reads each arm's tool pose as well as its joints and gripper (`state.<side>_eef_xyz`, `_eef_rot6`, `_grip`);
-Roborun computes it from the joint angles in DreamLabs' own YAM tool frame (dreamlabs_yam.py) and says so in the consent.
+Roborun computes it from the joint angles in Dream Labs' own YAM tool frame (dreamlabs_yam.py) and says so in the consent.
 Its reply carries `action.<side>_arm` and `action.<side>_grip`, which is what the embodiment's `action` declares.
 
-Pacing: DreamLabs' client paces requests itself (`refill_due`) and switches to sync pacing (the arms run the whole chunk,
+Pacing: Dream Labs' client paces requests itself (`refill_due`) and switches to sync pacing (the arms run the whole chunk,
 then hold while the next request is answered) once the median round trip passes `sync_above_ms`. Its own default is
 700 ms; dream-1-beta's warm round trip through the internet was measured at p50 about 0.6 s and p90 about 1.0 s, which
 would hold the arms for a fifth to a half of every run, so Roborun passes 3000 ms (still under the runner's own stall
@@ -46,12 +46,14 @@ from pathlib import Path
 from . import dreamlabs_yam
 from .provider import Chunk, Needs, PolicyRefused, Provider, ProviderError
 
-NAME = 'dreamlabs'
-TITLE = 'DreamLabs'
-DIST = 'dreamlabs-client'
-EXTRA = 'dreamlabs'
+NAME = 'dream'
+TITLE = 'Dream Labs'
+# The wire namespace also identifies existing local state and client credentials.
+NAMESPACE = TITLE.lower().replace(' ', '')
+DIST = 'dreamlabs_client'
+EXTRA = 'dream'
 TESTED = '1.1.'                     # the client series this Roborun was tested with (1.1.7)
-BASE_MODEL = 'dreamlabs/dream-1-beta'
+BASE_MODEL = f'{NAMESPACE}/dream-1-beta'
 MODEL_ALIASES = {'dream-1': BASE_MODEL, 'dream-1-beta': BASE_MODEL}
 FINE_TUNE = 'dream-1-ft:'
 SIDES = ('left', 'right')
@@ -61,13 +63,13 @@ VIDEO_ROLE = {'top': 'overhead', 'left': 'wrist_l', 'right': 'wrist_r'}
 DATASET_KEY = {'top': 'observation.images.top', 'left': 'observation.images.left_wrist',
                'right': 'observation.images.right_wrist'}
 SAME_CODE_LIMIT = 3                 # a non-retryable server code or a bad action this many times in a row is retried; then it fails
-MODELS_FILE = 'dreamlabs-models.json'
-DEFAULT_GATEWAY = 'api.dreamlabs.ai'
+MODELS_FILE = f'{NAMESPACE}-models.json'
+DEFAULT_GATEWAY = f'api.{NAMESPACE}.ai'
 EEF_PARTS = (('eef_xyz', 3), ('eef_rot6', 6), ('grip', 1))   # the tool pose state dream-1-beta reads, per arm
 
 
 def conventions():
-    """The joint conventions verified against DreamLabs' YAM robot config (policy/data/dreamlabs_conventions.json)."""
+    """The joint conventions verified against Dream Labs' YAM robot config (policy/data/dreamlabs_conventions.json)."""
     path = Path(__file__).resolve().parent / 'data' / 'dreamlabs_conventions.json'
     try:
         return json.loads(path.read_text()).get('models') or {}
@@ -87,24 +89,24 @@ def installed():
 
 
 def key_source(env=None):
-    """Where DreamLabs' client will find the key, by DreamLabs' own order, without reading it: 'environment',
+    """Where Dream Labs' client will find the key, by Dream Labs' own order, without reading it: 'environment',
     'credentials file' or 'none'."""
     env = os.environ if env is None else env
     if str(env.get('DREAM_API_KEY') or '').strip():
         return 'environment (DREAM_API_KEY)'
-    path = Path(os.path.expanduser(env.get('DREAM_CREDENTIALS') or '~/.dreamlabs/credentials'))
+    path = Path(os.path.expanduser(env.get('DREAM_CREDENTIALS') or f'~/.{NAMESPACE}/credentials'))
     if path.is_file():
         return f'credentials file ({path}; Roborun does not read it)'
-    return 'none: set up DreamLabs credentials as DreamLabs documents them'
+    return 'none: set up Dream Labs credentials as Dream Labs documents them'
 
 
 def gateway_host(env=None):
-    """The host frames go to, when the environment names it; else DreamLabs' default (the credentials file may name another)."""
+    """The host frames go to, when the environment names it; else Dream Labs' default (the credentials file may name another)."""
     env = os.environ if env is None else env
     url = str(env.get('DREAM_GATEWAY_URL') or '').strip()
     if url:
         return url.split('://', 1)[-1].split('/', 1)[0]
-    return f'{DEFAULT_GATEWAY}, or the gateway your DreamLabs credentials name'
+    return f'{DEFAULT_GATEWAY}, or the gateway your Dream Labs credentials name'
 
 
 def models_file():
@@ -148,7 +150,7 @@ def _size(text):
 
 
 class DreamLabsProvider(Provider):
-    """A DreamLabs model as a Roborun policy provider. See the module docstring."""
+    """A Dream Labs model as a Roborun policy provider. See the module docstring."""
     name = NAME
     title = TITLE
 
@@ -175,10 +177,10 @@ class DreamLabsProvider(Provider):
         raw_model = (spec.model or '').strip()
         model = MODEL_ALIASES.get(raw_model, raw_model or BASE_MODEL)
         if not installed():
-            raise PolicyRefused(f"the DreamLabs provider needs pip install 'roborun-sdk[{EXTRA}]'")
+            raise PolicyRefused(f"the Dream Labs provider needs pip install 'roborun-sdk[{EXTRA}]'")
         if key_source().startswith('none'):
-            raise PolicyRefused('no DreamLabs key on this computer: set DREAM_API_KEY, or the credentials file '
-                                '~/.dreamlabs/credentials ($DREAM_CREDENTIALS names another), as DreamLabs documents them. '
+            raise PolicyRefused('no Dream Labs key on this computer: set DREAM_API_KEY, or the credentials file '
+                                f'~/.{NAMESPACE}/credentials ($DREAM_CREDENTIALS names another), as Dream Labs documents them. '
                                 'Nothing was sent')
         if not 1 <= self.obs_window <= 64 or not 0 < self.obs_fps <= 30 or not 5 <= self.action_hz <= 200:
             raise PolicyRefused('obs_window is 1..64, obs_fps 0..30 and action_hz 5..200')
@@ -207,11 +209,11 @@ class DreamLabsProvider(Provider):
         what = ('the joint angles, grippers and tool poses (where each gripper is and how it is turned, computed from the '
                 'joint angles)' if self.eef_sides else 'the joint angles and grippers')
         sends = [f'the prompt, {what} of the {arms_named}', frames,
-                 'your DreamLabs key, as DreamLabs\' client sends it, and an end-of-session call when the run ends']
+                 'your Dream Labs key, as Dream Labs\' client sends it, and an end-of-session call when the run ends']
         if model.startswith(FINE_TUNE):
-            sends.append('a lookup of what your fine-tune was trained on, made by DreamLabs\' client when the run starts')
+            sends.append('a lookup of what your fine-tune was trained on, made by Dream Labs\' client when the run starts')
         if self.record:
-            sends.append('with record=true: every observation (the same frames and state) to DreamLabs\' recorder too')
+            sends.append('with record=true: every observation (the same frames and state) to Dream Labs\' recorder too')
         return Needs(arms=tuple(self.drive), cameras=dict(cams), frame_hz=self.obs_fps, frame_size=self.frame_size,
                      remote=True, sends=tuple(sends), version=f'{DIST} {client_version()}')
 
@@ -223,7 +225,7 @@ class DreamLabsProvider(Provider):
                 raise PolicyRefused(f'{self.model} runs on two YAM arms; this robot has no {side} arm (or it is parked)')
             entry = verified.get(arm.model) or {}
             if not entry.get('verified'):
-                raise PolicyRefused(f'no verified joint convention for {arm.model} with DreamLabs; nothing was sent '
+                raise PolicyRefused(f'no verified joint convention for {arm.model} with Dream Labs; nothing was sent '
                                     f'({self.model} runs on two YAM arms)')
             if arm.joints != len(entry.get('joints') or ()):
                 raise PolicyRefused(f'the {side} arm has {arm.joints} joints; {self.model} drives {len(entry["joints"])}')
@@ -264,7 +266,7 @@ class DreamLabsProvider(Provider):
         if not isinstance(entry, dict) or not isinstance(entry.get('embodiment_config'), dict):
             raise PolicyRefused(f'Roborun does not know which arms {model} was trained on: run it with --option '
                                 'embodiment=<export folder>/embodiment.json (the export it was trained on), or check it '
-                                'with roborun dreamlabs status <job id>; nothing was sent')
+                                'with roborun dream status <job id>; nothing was sent')
         config = entry['embodiment_config']
         own = entry.get('roborun') or {}
         state = config.get('state') or {}
@@ -312,15 +314,15 @@ class DreamLabsProvider(Provider):
     def consent_text(self, needs, face_blur):
         blur = 'face-blurred' if face_blur else 'NOT face-blurred: you turned face blur off'
         lines = [f'While this run is active, including while the model warms up and before any motion, Roborun sends to '
-                 f'DreamLabs ({gateway_host()}):']
+                 f'Dream Labs ({gateway_host()}):']
         lines += [f'  - {item}' for item in needs.sends]
         if needs.cameras:
             lines.append(f'  Camera frames are {blur}.')
         lines.append('  That is about 1.3 MB per request at about one request per second, roughly 80 MB per minute.'
                      if len(needs.cameras) >= 3 and self.obs_window >= 9 else
                      '  Requests go at about one per second while the run is active.')
-        lines.append('Nothing else is sent to DreamLabs. This run\'s Roborun task record, recording and dataset episode are not '
-                     'sent to DreamLabs; like any task\'s, they go to your Roborun history (roborun up --no-data-sync keeps '
+        lines.append('Nothing else is sent to Dream Labs. This run\'s Roborun task record, recording and dataset episode are not '
+                     'sent to Dream Labs; like any task\'s, they go to your Roborun history (roborun up --no-data-sync keeps '
                      'them on this computer). The request timing in log/policy/ never leaves this computer.')
         return '\n'.join(lines)
 
@@ -336,7 +338,7 @@ class DreamLabsProvider(Provider):
         if not (os.environ.get('DREAM_LOG') or os.environ.get('DREAM_LOG_DIR')):
             self._saved_log_dir = os.environ.get('DREAM_LOG_DIR')
             self._set_log_dir = True
-            os.environ['DREAM_LOG_DIR'] = str(Path(spec.log_dir) / 'dreamlabs-log')
+            os.environ['DREAM_LOG_DIR'] = str(Path(spec.log_dir) / 'dream-log')
         self._obs_error = None
         from .._optional import require
         dream = require('dream', EXTRA)
@@ -411,7 +413,7 @@ class DreamLabsProvider(Provider):
     def act(self, obs):
         if self._obs_error is not None:
             exc, self._obs_error = self._obs_error, None
-            raise ProviderError(f'DreamLabs refused the observation: {exc}', code='bad_observation') from None
+            raise ProviderError(f'Dream Labs refused the observation: {exc}', code='bad_observation') from None
         d = self.errors
         try:
             with warnings.catch_warnings(record=True) as seen:
@@ -419,13 +421,13 @@ class DreamLabsProvider(Provider):
                 action = self.client.get_action(commanded=self._commanded(obs))
             self._keep(seen)
         except d.DreamSessionExpired as exc:
-            raise ProviderError(f'DreamLabs restarted the session ({_reason(exc)})', session_restarted=True,
+            raise ProviderError(f'Dream Labs restarted the session ({_reason(exc)})', session_restarted=True,
                                 code=getattr(exc, 'code', None)) from None
         except d.DreamAuthError as exc:
-            raise ProviderError(f'DreamLabs did not accept your DreamLabs API key ({_words(_reason(exc))}); check your '
-                                f'DreamLabs credentials', code=getattr(exc, 'code', None)) from None
+            raise ProviderError(f'Dream Labs did not accept your Dream Labs API key ({_words(_reason(exc))}); check your '
+                                f'Dream Labs credentials', code=getattr(exc, 'code', None)) from None
         except d.DreamBadRequest as exc:
-            raise ProviderError(f'DreamLabs refused the request: {exc}', code=getattr(exc, 'code', None)) from None
+            raise ProviderError(f'Dream Labs refused the request: {exc}', code=getattr(exc, 'code', None)) from None
         except d.DreamServerError as exc:
             code, reason = getattr(exc, 'code', None), getattr(exc, 'reason', None)
             if getattr(exc, 'retryable', False):
@@ -436,7 +438,7 @@ class DreamLabsProvider(Provider):
         except (d.DreamTimeout, d.DreamProtocolError) as exc:
             raise ProviderError(f'{type(exc).__name__}: {exc}', retryable=True, code=type(exc).__name__) from None
         except d.DreamActionError as exc:
-            self._repeat(f'action:{exc}', f'DreamLabs sent an unusable action: {exc}', 'bad_action')
+            self._repeat(f'action:{exc}', f'Dream Labs sent an unusable action: {exc}', 'bad_action')
         except d.DreamError as exc:
             raise ProviderError(f'{type(exc).__name__}: {exc}', code=type(exc).__name__) from None
         self._same = (None, 0)
@@ -452,7 +454,7 @@ class DreamLabsProvider(Provider):
 
     def _chunk(self, action):
         if not isinstance(action, dict):
-            raise ProviderError('DreamLabs answered no action', retryable=True, retry_after_s=0.5, code='no_action')
+            raise ProviderError('Dream Labs answered no action', retryable=True, retry_after_s=0.5, code='no_action')
         per_key = action.get('per_key') if isinstance(action.get('per_key'), dict) else {}
         prefer_per_key = self.model.startswith(FINE_TUNE)
         rows = {}
@@ -506,7 +508,7 @@ def _reason(exc):
 
 
 def _words(reason):
-    """DreamLabs' reason code as words (invalid_key -> invalid key): never one of Roborun's own error codes."""
+    """Dream Labs' reason code as words (invalid_key -> invalid key): never one of Roborun's own error codes."""
     return str(reason).replace('_', ' ')
 
 

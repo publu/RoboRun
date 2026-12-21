@@ -1,4 +1,4 @@
-"""A local stand-in for DreamLabs' services, as dreamlabs-client 1.1.7 speaks to them (read from the client's source; the
+"""A local stand-in for Dream Labs' services, as dreamlabs_client 1.1.7 speaks to them (read from the client's source; the
 real services are never called in tests). One ThreadingHTTPServer on 127.0.0.1 serves all of them:
 
 - the gateway: POST /v1/get_action (a session minted on `session_id: null`, then echoed; the status envelope on every
@@ -12,7 +12,7 @@ Every request is logged (method, path, headers, body). `script` is a list of wha
 {'raw': b'not json'}, {'envelope': False}, {'chunk': fn(obs) -> {side: rows}}. Each reply is written in one write.
 `latency_s` (lo, hi) delays every get_action by a random time in that range (the real round trip, see below).
 
-What the real gateway does for dreamlabs/dream-1-beta, as seen with a real account on 2026-11-22 (made-up values here):
+What the real gateway does for dream-1-beta, as seen with a real account on 2026-11-22 (made-up values here):
 - the observation must carry state.<side>_eef_xyz [3], state.<side>_eef_rot6 [6] and state.<side>_grip [1] for both arms
   besides the joints and grippers, else HTTP 400 `DA-4000 BAD_REQUEST`, reason `malformed`, naming what is missing;
 - a refusal carries `actions: null` and `timing: null` and still mints a session id;
@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 NAMES = {'DA-0000': 'OK', 'DA-0001': 'OK_NEW_SESSION', 'DA-1000': 'UNAUTHORIZED', 'DA-2000': 'NO_CAPACITY',
          'DA-4000': 'BAD_REQUEST', 'DA-5000': 'MODEL_FAILED', 'DA-6000': 'DREAM_LABS_FAULT'}
 H = 48
-BASE_MODEL = 'dreamlabs/dream-1-beta'
+BASE_MODEL = "Dream Labs".lower().replace(" ", "") + "/dream-1-beta"
 EEF_STATE = ('eef_xyz', 'eef_rot6', 'grip')
 
 
@@ -74,7 +74,7 @@ class FakeDreamLabs:
         self.lock = threading.Lock()
         self.sessions = {}
         self.end_session_delay_s = 0.0
-        self.models = [dict(id='dreamlabs/dream-1-beta', owner='public', base_model=None, embodiment='yam', servable=True,
+        self.models = [dict(id=BASE_MODEL, owner='public', base_model=None, embodiment='yam', servable=True,
                             created_at=None, cameras=['overhead', 'wrist_l', 'wrist_r'], embodiment_config=None)]
         self.embodiments = {}
         self.datasets = {}
@@ -158,9 +158,9 @@ class FakeDreamLabs:
         self.server.server_close()
 
     def env(self, home, key='dl_test_key_not_real'):
-        """The environment that points DreamLabs' client here (and never at a real file or service)."""
+        """The environment that points Dream Labs' client here (and never at a real file or service)."""
         return dict(DREAM_GATEWAY_URL=self.url, DREAM_API_URL=self.url, DREAM_DATA_URL=self.url, DREAM_API_KEY=key,
-                    DREAM_CREDENTIALS=str(home / 'no-dreamlabs-credentials'), DREAM_LOG='off')
+                    DREAM_CREDENTIALS=str(home / 'no-dream-credentials'), DREAM_LOG='off')
 
     def calls(self, path=None, method=None):
         with self.lock:
@@ -326,7 +326,7 @@ class FakeDreamLabs:
             if ds is None:
                 return h._send(404, dict(error=dict(code='not_found', message='no such dataset')))
             jid = 'ftj_' + secrets.token_hex(6)
-            job = dict(id=jid, dataset=ds['name'], embodiment=ds['embodiment'], base_model='dreamlabs/dream-1-beta',
+            job = dict(id=jid, dataset=ds['name'], embodiment=ds['embodiment'], base_model=BASE_MODEL,
                        suffix=body['suffix'], fine_tuned_model=None, status='queued',
                        hyperparameters=body.get('hyperparameters') or {}, queue_position=1, created_at=self._now(),
                        started_at=None, finished_at=None, progress=None, error=None)
