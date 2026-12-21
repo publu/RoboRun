@@ -123,6 +123,12 @@ def request_mode(body):
     return "describe" if body.get("read_only") else mode
 
 
+def ready_for_request(status, mode):
+    if mode == "describe" and status.get("review_connected"):
+        return not status["moving"]
+    return status["ok"] and status["ready"]
+
+
 def proposal_for_run(run, parsed):
     """Keep unsolicited tool output in the audit record only."""
     if run["mode"] == "describe":
@@ -182,6 +188,7 @@ class Agent:
         self.model_error = None
         self.status = "unchecked" if self.model else "unconfigured"
         self.session = None
+        self.task_token = None
         self.reset()
         for path in self.root.glob("*/run.json"):
             r = json.loads(path.read_text())
@@ -209,6 +216,7 @@ class Agent:
                 old.update(outcome="no motion", feedback="Review aborted before approval.")
             save(self.root / old["id"] / "run.json", old)
         self.pending = None
+        self.task_token = None
         self.token = uuid.uuid4().hex
 
     def revision(self):
@@ -248,21 +256,37 @@ class Agent:
             url, config["model"], protocol=config["protocol"], key=key, timeout=timeout
         )
 
+    def station_status(self):
+        """Sample under the station lock. A task cannot span a readiness gap."""
+        try:
+            s = self.w.get("/v1/status")
+        except (OSError, RuntimeError, KeyError, ValueError, TypeError):
+            self.reset()
+            self.session = None
+            raise
+        connected = s.get("review_connected", s["ok"])
+        if not connected:
+            self.reset()
+            if "review_connected" in s:
+                self.session = None
+        elif not s["ok"] and (self.pending or self.token == self.task_token):
+            self.invalidate()
+        return s
+
     def read(self, path):
         w = self.w
         if path in ("/v1/status", "/v1/capabilities"):
             with w.lock:
-                s = w.get("/v1/status")
+                s = self.station_status()
                 if self.pending and (
                     time.monotonic() > self.pending[1]
                     or self.pending[0]["revision"] != self.revision()
                 ):
                     self.invalidate()
-                if not s["ok"]:
-                    self.reset()
+                connected = s.get("review_connected", s["ok"])
                 return dict(
                     s,
-                    connected=s["ok"],
+                    connected=connected,
                     kind=w.kind,
                     profile=w.profile,
                     tools=schema(w),
@@ -426,14 +450,14 @@ class Agent:
                 camera = b.get("camera", w.names[0])
                 if (
                     camera not in self.consent
-                    or not w.get("/v1/status")["ok"]
-                    or not w.get("/v1/status")["ready"]
+                    or not ready_for_request(self.station_status(), mode)
                     or not isinstance(b["instruction"], str)
                     or len(b["instruction"]) > 4096
                     or not b["instruction"].strip()
                 ):
                     raise ValueError
                 self.invalidate()
+                self.task_token = self.token if mode == "task" else None
                 revision = self.revision()
                 tools = schema(w)
             elif op != "model/check":
@@ -462,7 +486,8 @@ class Agent:
                 return self.read("/v1/agent/model")
         jpeg, stamp = w.frame(camera)
         with w.lock:
-            if token != self.token or camera not in self.consent:
+            if (token != self.token or camera not in self.consent
+                    or not ready_for_request(self.station_status(), mode)):
                 raise ValueError
         context = dict(
             instruction=b["instruction"],
@@ -498,8 +523,7 @@ class Agent:
         with w.lock:
             if (
                 token != self.token
-                or not w.get("/v1/status")["ok"]
-                or not w.get("/v1/status")["ready"]
+                or not ready_for_request(self.station_status(), mode)
                 or revision != self.revision()
             ):
                 raise ValueError
@@ -592,7 +616,7 @@ class Agent:
                 or parent["tools"] != schema(w)
                 or camera not in w.names
                 or body["_session"] != self.session
-                or not w.get("/v1/status")["ready"]
+                or not self.station_status()["ready"]
                 or body["revision"] != self.revision()
             ):
                 raise ValueError
@@ -610,7 +634,7 @@ class Agent:
             token = self.token
         jpeg, stamp = w.frame(camera)
         with w.lock:
-            if (token != self.token or not w.get("/v1/status")["ready"]
+            if (token != self.token or not self.station_status()["ready"]
                     or body["revision"] != self.revision()):
                 raise ValueError
             run = dict(
@@ -657,8 +681,8 @@ class Agent:
             or r.get("mode") == "describe"
             or time.monotonic() > expiry
             or b != {k: r[k] for k in ("proposal_id", "revision")}
-            or not w.get("/v1/status")["ok"]
-            or not w.get("/v1/status")["ready"]
+            or not self.station_status()["ok"]
+            or not self.station_status()["ready"]
             or self.revision() != r["revision"]
         ):
             raise ValueError

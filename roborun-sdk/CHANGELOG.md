@@ -11,6 +11,12 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.7
+
+T701 review separates fresh controller feedback from workspace camera readiness.
+The dashboard shows camera health and keeps scene review available during brief
+monitor gaps. Tasks require full readiness and a new proposal after a gap.
+
 ## 0.1.6
 
 Approval updates motion indicators and locks conflicting controls immediately.

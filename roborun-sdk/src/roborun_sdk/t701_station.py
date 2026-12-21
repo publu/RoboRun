@@ -2,6 +2,7 @@
 import base64
 from http.client import HTTPConnection, HTTPException
 import io
+import math
 import os
 import sys
 import json
@@ -33,6 +34,22 @@ def read_station(resource):
         raise RuntimeError from exc
     finally:
         conn.close()
+
+
+def camera_health(sample):
+    """Expose only bounded vocabulary and numeric measurements from the broker."""
+    sample = sample if isinstance(sample, dict) else {}
+    state = sample.get("state")
+    if state not in ("streaming", "failed", "offline", "starting", "stale", "retrying"):
+        state = "unknown"
+
+    def measurement(name):
+        value = sample.get(name)
+        if type(value) in (float, int) and 0 <= value < math.inf:
+            return value
+        return None
+
+    return dict(state=state, age_s=measurement("age_s"), fps=measurement("fps"))
 
 
 def gate(status, cameras):
@@ -138,7 +155,7 @@ class Station:
             pose.append([[m.get("id"), m.get("encoder_rad")] for m in arm.get("motors", [])])
             pose.append([arm.get(k) for k in ("joints_rad", "gripper_rad", "tool_pos_m",
                                               "low_z_mm", "table_z_mm")])
-        return dict(qpos=[self.status["instance"], self.status["moving"], pose,
+        return dict(qpos=[self.status.get("instance"), self.status["moving"], pose,
                           self.motion_gate["interlocks"], self.status.get("stop_epoch")])
 
     read_station = staticmethod(read_station)
@@ -148,9 +165,8 @@ class Station:
             return dict(confirmed=False, local_only=True, message=STOP)
         if path == "/v1/cameras":
             with self.lock:
-                if not self.camera_info:
-                    self.get("/v1/status")
-            return dict(cameras=[dict(id=k, **v) for k, v in self.camera_info.items()])
+                self.get("/v1/status")
+                return dict(cameras=[dict(id=k, **v) for k, v in self.camera_info.items()])
         if path != "/v1/status":
             raise ValueError
         s = self.read_station("status")
@@ -163,15 +179,25 @@ class Station:
                         calibration=cards[n].get("calibration") or "unverified",
                         pose_verified=bool((cards[n].get("pose") or {}).get("T")))
                 for n in self.names}
+        samples = s.get("cameras") or {}
+        self.camera_info = {
+            name: dict(card, **camera_health(samples.get(name)))
+            for name, card in self.camera_info.items()
+        }
         self.status = s
         self.motion_gate = gate(s, self.camera_info)
         for side, report in self.motion_gate["joint_diagnostics"].items():
             for key in report["geometry"]["invalid_fields"]:
                 if side in s["arms"]:
                     s["arms"][side][key] = None
-        ok = bool(s.get("controller") and s.get("instance") and
-                  0 <= s["feedback_age_s"] < .18 and s.get("monitor_ready"))
-        return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance,
+        connected = bool(s.get("controller") and s.get("instance") and
+                         type(s.get("feedback_age_s")) in (int, float) and
+                         0 <= s["feedback_age_s"] < .18)
+        ok = connected and bool(s.get("monitor_ready"))
+        # Review can use its independently timestamped camera broker while the
+        # controller's aggregate workspace-camera monitor is waiting for a frame.
+        review = {} if getattr(self, "commissioned", False) else {"review_connected": connected}
+        return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance, **review,
                     moving=s["moving"], motion_gate=self.motion_gate, agent_review=True,
                     telemetry={side: {k: arm.get(k) for k in
                               ("joints_rad", "gripper_rad", "tool_pos_m", "low_z_mm", "table_z_mm")}

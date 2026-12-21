@@ -1,0 +1,125 @@
+"""Review readiness must never grant authority to propose or execute."""
+import json
+
+import pytest
+
+from roborun_sdk.dashboard_agent import Agent, ready_for_request
+from roborun_sdk.t701_station import Station, camera_health
+
+
+@pytest.fixture
+def review(tmp_path):
+    w = Station("unused")
+    sample = dict(profile=w.profile, simulated=False, moving=False, instance="station",
+                  controller=True, feedback_age_s=.01, monitor_ready=True,
+                  arms={"left": {}, "right": {}},
+                  cameras={"front": dict(state="failed", age_s=123, serial="private"),
+                           "top": dict(state="streaming", age_s=.09, fps=6)})
+    cards = dict(cameras=[dict(id=n, label=n, optics={"delivered": {}}) for n in w.names])
+    w.read_station = {"status": sample, "cameras": cards}.__getitem__
+    agent = Agent(w, tmp_path)
+    agent.route("/v1/agent/session", {}, None)
+    agent.consent = ["top"]
+    agent.model = dict(protocol="codex", model="gpt-6.3-astra", endpoint="")
+    agent.status = "ready"
+    return agent, sample
+
+
+@pytest.mark.parametrize("change", [
+    dict(controller=False), dict(instance=""),
+    *[dict(feedback_age_s=v) for v in (False, True, None, -.01, .18, 1, "0", float("nan"))]
+])
+def test_contact_required(review, change):
+    agent, sample = review
+    sample.update(change)
+    status = agent.read("/v1/status")
+    assert not status["connected"] and not status["review_connected"] and not status["ok"]
+    assert agent.session is None and not agent.consent
+
+
+def test_unreachable(review):
+    agent, _ = review
+
+    def offline(resource):
+        raise ConnectionError
+
+    agent.w.read_station = offline
+    with pytest.raises(ConnectionError):
+        agent.read("/v1/status")
+    assert agent.session is None and not agent.consent
+
+
+def test_commissioned_still_requires_monitor(review):
+    agent, sample = review
+    agent.w.commissioned = True
+    for ready in (True, False):
+        sample.update(monitor_ready=ready)
+        status = agent.read("/v1/capabilities")
+        assert "review_connected" not in status
+        assert status["connected"] == ready_for_request(status, "describe") == ready
+        assert ready_for_request(status, "task") == ready
+
+
+def test_gap_preserves_scene_only(review):
+    agent, sample = review
+    session, cancel = agent.session, agent.cancel
+    sample.update(monitor_ready=False)
+    status = agent.read("/v1/status")
+    assert status["connected"] and not status["ok"]
+    assert ready_for_request(status, "describe")
+    assert not ready_for_request(dict(status, moving=True), "describe")
+    assert not ready_for_request(status, "task")
+    assert not ready_for_request(dict(status, ready=True), "task")
+    assert not ready_for_request(dict(status, ok=True), "task")
+    with pytest.raises(ValueError):
+        agent.route("/v1/agent/ask", dict(camera="top", mode="task", instruction="lift"), session)
+    assert not cancel.is_set()
+    assert agent.consent == ["top"] and agent.session == session and agent.status == "ready"
+    cameras = status["motion_gate"]["cameras"]
+    assert cameras["top"]["fps"] == 6 and cameras["front"]["state"] == "failed"
+    assert "private" not in json.dumps(status)
+    assert camera_health(dict(state="private", age_s=False, fps=float("inf"))) == dict(
+        state="unknown", age_s=None, fps=None)
+    sample.update(monitor_ready=True)
+    assert ready_for_request(agent.read("/v1/status"), "task")
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_gap_invalidates_tasks(review, pending):
+    agent, sample = review
+    agent.read("/v1/status")
+    session, cancel = agent.session, agent.cancel
+    agent.task_token = agent.token
+    if pending:
+        folder = agent.root / "task"
+        folder.mkdir()
+        agent.stage(dict(id="task", proposal_id="one", revision=agent.revision()))
+    sample.update(monitor_ready=False)
+    assert agent.read("/v1/status")["pending_proposal_id"] is None
+    assert cancel.is_set() and agent.task_token is None
+    assert agent.session == session and agent.consent == ["top"]
+    if pending:
+        assert json.loads((folder / "run.json").read_text())["state"] == "expired"
+
+
+def test_review_camera_and_disconnect_copy():
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if not shutil.which("node"):
+        pytest.skip("requires Node")
+    js = Path(__file__).parents[1] / "src/roborun_sdk/viewer/dashboard/dashboard.js"
+    program = js.read_text().split("function preferredReviewCamera(")[1].split("function disconnect(")[0]
+    subprocess.run(["node", "-e", "function preferredReviewCamera(" + program + """
+const assert=require('node:assert/strict');
+const front={id:'front',state:'failed'}, top={id:'top',state:'streaming'}, right={id:'right',state:'streaming'};
+assert.equal(preferredReviewCamera([front,right,top]), 'top');
+assert.equal(preferredReviewCamera([front,right]), 'right');
+assert.equal(preferredReviewCamera([front]), undefined);
+const url='http://127.0.0.1:18130';
+assert.equal(connectionMessage(url+'/private',true),
+             'Reached '+url+'. Waiting for fresh robot feedback. Choose Retry when the station is ready.');
+assert.equal(connectionMessage(url,false),
+             'Lost contact with '+url+'. Check the station address and connection, then choose Retry.');
+"""], check=True)

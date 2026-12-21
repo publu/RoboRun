@@ -93,3 +93,5 @@ pre,code{overflow-wrap:anywhere}
 #inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.5rem}
 #inputs input{width:100%}
 #gate.ready{border-color:#4cbfa8;background:#122824;color:#8cf5d7}
+
+#cameraHealth{margin:12px 0;line-height:1.65;font-size:.9rem;overflow-wrap:anywhere}

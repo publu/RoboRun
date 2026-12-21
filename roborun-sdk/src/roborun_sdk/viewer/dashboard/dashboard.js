@@ -128,12 +128,15 @@ function pill(id,state,ok){
 function controls(){
   const fresh=performance.now()-lastFrame+frameAge<3000 && lastFrame>0;
   const locked=busy||moving||stopping;
+  const waiting=caps?.review_connected&&!caps.ok;
   const ready=planState();
-  $('ask').disabled=$('scene').disabled=!live||!fresh||!sharing||!modelReady||locked;
-  $('take').disabled=$('correct').querySelector('button').disabled=!live||!fresh||locked;
+  const failed=caps?.cameras?.some(c=>c.id===$('camera').value&&c.state==='failed');
+  $('scene').disabled=!live||!fresh||!sharing||!modelReady||locked||!!failed;
+  $('ask').disabled=$('scene').disabled||waiting;
+  $('take').disabled=$('correct').querySelector('button').disabled=!live||!fresh||locked||waiting;
   $('manual').querySelector('button').disabled=!live||!fresh||locked||!!pending;
   $('reject').disabled=!live||locked||!pending;
-  $('approve').disabled=!live||!fresh||locked||!pending||(caps?.commissioned&&(!ready||!$('onSite').checked));
+  $('approve').disabled=!live||!fresh||waiting||locked||!pending||(caps?.commissioned&&(!ready||!$('onSite').checked));
   $('camera').disabled=locked;
   for(const input of $('settings').elements)input.disabled=locked;
   $('astraModel').disabled=$('localModel').disabled=locked;
@@ -244,7 +247,19 @@ async function frame(){
   finally{frameBusy=false;controls()}
 }
 function feedback(s){
-  caps.revision=s.revision; moving=s.moving;
+  caps.revision=s.revision; caps.ok=s.ok; moving=s.moving;
+  const waiting=s.review_connected&&!s.ok;
+  pill('robot',waiting?'Connected · Waiting for workspace feedback':'Connected',!waiting);
+  caps.cameras=s.cameras;
+  show('cameraHealth',!!s.review_connected);
+  if(s.review_connected){
+    const summaries=s.cameras.map(c=>{
+      const age=Number.isFinite(c.age_s)?' · '+c.age_s.toFixed(2)+' s':'';
+      const fps=c.state==='streaming'&&Number.isFinite(c.fps)?' · '+c.fps.toFixed(1)+' fps':'';
+      return c.id+' · '+c.state+age+fps;
+    });
+    write('cameraHealth',summaries.join('  /  '));
+  }
   const gate=s.motion_gate;
   show('transport',!!gate?.transport);
   if(gate?.transport){
@@ -303,7 +318,16 @@ function hardwareStatus(status){
     return row;
   }));
 }
-function disconnect(){
+function preferredReviewCamera(cameras){
+  const streams=cameras.filter(c=>c.state==='streaming');
+  return (streams.find(c=>c.id==='top')||streams[0])?.id;
+}
+function connectionMessage(base,reached){
+  const address=new URL(base).origin;
+  return reached?'Reached '+address+'. Waiting for fresh robot feedback. Choose Retry when the station is ready.':
+    'Lost contact with '+address+'. Check the station address and connection, then choose Retry.';
+}
+function disconnect(reached=false){
   if(caps?.commissioned&&live){
     clear();pill('robot','Connection lost');write('motion','Unknown');
     notice('Station unreachable. STOP unconfirmed. Use the physical emergency stop.');
@@ -311,10 +335,10 @@ function disconnect(){
   }
   show('monitor',false);$('stop').disabled=true;
   release();
-  generation++;live=false;session=null;clear();show('connect',true);show('work',false);
+  generation++;actionEpoch++;live=false;modelReady=false;session=null;clear();show('connect',true);show('work',false);
   pill('robot','Offline');pill('model','Unchecked');
   $('station').querySelector('button').textContent='Retry';
-  notice('Start the dashboard-compatible station at this address, then retry.');
+  notice(connectionMessage(base,reached));
 }
 async function connect(){
   if((moving||busy||stopping)&&live)throw Error("Stop motion before switching stations.");
@@ -346,11 +370,19 @@ async function connect(){
       show('connect',false);show('monitor',true);
       return;
     }
-    if(!caps.connected||typeof caps.simulated!=='boolean'||!caps.cameras.length)throw Error();
+    if(!caps.connected){
+      disconnect(true);
+      return;
+    }
+    if(typeof caps.simulated!=='boolean'||!caps.cameras.length)throw Error();
     session=(await post('session')).session;
     localStorage.setItem('station',base);
     if(!discoveryPorts.includes(Number(new URL(base).port)))localStorage.setItem('customStation',base);
     $('camera').replaceChildren(...caps.cameras.map(c=>new Option(c.label===c.id?c.id:c.label+' · '+c.id,c.id)));
+    if(caps.review_connected){
+      const preferred=preferredReviewCamera(caps.cameras);
+      if(preferred)$('camera').value=preferred;
+    }
     $('tools').replaceChildren(...caps.tools.map(t=>{
       const p=document.createElement('p');
       p.textContent=t.name+' · '+t.description+' '+Object.entries(t.parameters).map(([k,v])=>parameterName(k,v.unit,t.name)+' '+(v.min!=null?v.min+'…'+v.max:v.type)+' '+(v.unit||'')).join(', ');
@@ -448,6 +480,7 @@ async function recent(){
 }
 async function ask(instruction,mode='task'){
   const epoch=actionEpoch;
+  if(mode==='task'&&caps?.review_connected&&!caps.ok)throw Error('Waiting for workspace feedback.');
   if(!instruction.trim())throw Error('Enter an instruction.');
   busy=true;pending=null;show('decision',false);controls();write('answer','Waiting for the model…');
   try{
@@ -459,6 +492,7 @@ async function ask(instruction,mode='task'){
     if(epoch!==actionEpoch)return;
     write('answer','No current proposal. Check the model and try again.');
     const m=await api('agent/model');
+    if(epoch!==actionEpoch)return;
     if(m.status==='unavailable'){
       clear();modelReady=false;verified='';shareText();pill('model','Unavailable');$('config').open=true;
       if(m.diagnostic)throw Error(m.diagnostic);
@@ -562,10 +596,14 @@ async function poll(){
     const s=await api('status',undefined,3000);
     if(epoch!==actionEpoch)return;
     if(!live){hardwareStatus(s);return}
-    if(!s.connected||s.instance!==caps.instance){disconnect();return}
-    pill('robot','Connected',true);
+    if(!s.connected||s.instance!==caps.instance){disconnect(true);return}
     feedback(s);
     if(previous===pending&&pending&&(s.revision!==pending.revision||s.pending_proposal_id!==pending.proposal_id)){
+      if(s.review_connected){
+        pending=null;show('decision',false);controls();
+        notice('Review expired. Wait for fresh workspace feedback and request a new preview.');
+        return;
+      }
       clear();
       if(current?.plan){
         const expired=await api('runs/'+current.id);
