@@ -18,6 +18,15 @@ from .t701_station import Station, WORKSPACE, gate, scoped_interlocks, tactile_r
 ID = r"[0-9a-f]{32}"
 SIDES = ("left", "right")
 EMERGENCY = "STOP unconfirmed. Use the physical emergency stop immediately."
+SUPERVISION_LEASE_S = .35
+
+
+class HeartbeatRejected(RuntimeError):
+    """Only a task heartbeat 404/409 can race native completion."""
+
+    def __init__(self, status):
+        super().__init__("Station declined the heartbeat")
+        self.status = status
 
 
 def operator_port(url):
@@ -59,7 +68,7 @@ class Transport:
         except (OSError, RobotError) as exc:
             raise RuntimeError("Start the same-user local station session first.") from exc
 
-    def call(self, route, body=None):
+    def call(self, route, body=None, *, expected_lease=None):
         read = r"(status|cameras|tactile|rollouts/" + ID + r"(/diff)?)"
         write = rf"(plans|plans/{ID}/(execute|cancel)|tasks/{ID}/heartbeat|stop)"
         if not re.fullmatch(read if body is None else write, route):
@@ -69,6 +78,8 @@ class Transport:
             headers = {"Content-Type": "application/json"}
             if route != "stop":
                 headers["X-RoboRun-Session"] = self.lease()
+                if expected_lease is not None and headers["X-RoboRun-Session"] != expected_lease:
+                    raise PermissionError("Operator session changed")
             conn.connect()
             # Never forward an SDK lease to a different local service.
             inode = local_socket(self.port)
@@ -78,6 +89,8 @@ class Transport:
             conn.request("GET" if body is None else "POST", "/v1/" + route,
                          None if body is None else json.dumps(body, allow_nan=False), headers)
             response = conn.getresponse()
+            if route.endswith("/heartbeat") and response.status in (404, 409):
+                raise HeartbeatRejected(response.status)
             if response.status not in (200, 202):
                 raise RuntimeError("Station declined the operation")
             value = json.loads(response.read(4_000_000))
@@ -322,7 +335,10 @@ class Operator(Station):
                 payload = dict(approve=True)
                 if "rollout_id" in plan:
                     payload.update(trajectory_digest=plan["trajectory_digest"])
-                reply = self.transport.call(route + "/execute", payload)
+                # Pin the actual issuing lease, not just the station PID or uid.
+                # Never put it in the run, API response or saved evidence.
+                lease = self.transport.lease() if "rollout_id" in plan else None
+                reply = self.transport.call(route + "/execute", payload, expected_lease=lease)
                 task = reply["task"]
                 if (reply["plan"]["id"] != plan["id"] or not re.fullmatch(ID, task["id"])
                         or ("rollout_id" in plan and (task["plan_id"] != plan["id"]
@@ -332,7 +348,7 @@ class Operator(Station):
                 self.active = run
                 self.attended = time.monotonic()
                 self.persist(run)
-                threading.Thread(target=self.monitor, args=(run, agent.session), daemon=True).start()
+                threading.Thread(target=self.monitor, args=(run, agent.session, lease), daemon=True).start()
             except Exception:
                 self.active = None
                 result = self.brake()
@@ -344,12 +360,21 @@ class Operator(Station):
     def attend(self, body):
         # A visible tab may send one more attendance ping before its next
         # status poll. Acknowledge completion without extending any lease.
-        if not self.active and self.finished_task and body == {"task_id": self.finished_task}:
-            return dict(attended=False, finished=True)
-        if not self.active or body != {"task_id": self.active["task_id"]}:
+        if self.active:
+            task, state = self.active["task_id"], self.active["task_state"]
+        elif self.finished_task:
+            task, state = self.finished_task
+        else:
+            raise ValueError
+        if body != {"task_id": task}:
+            raise ValueError
+        # Terminal state can precede the final frame capture and disk write.
+        if state in ("done", "stopped", "failed"):
+            return dict(attended=False, finished=True, active=False, task_state=state)
+        if not self.active:
             raise ValueError
         self.attended = time.monotonic()
-        return dict(attended=True)
+        return dict(attended=True, active=True, task_state=state)
 
     def brake(self):
         try:
@@ -387,17 +412,64 @@ class Operator(Station):
                 self.persist(run)
         return result
 
-    def monitor(self, run, session):
+    def _completed_rollout(self, s, run, session, lease, deadline):
+        """Read only. The owner can finish between a running sample and renewal.
+
+        During the final save the task is still running but renewals are
+        closed (409). After publication it has left the active slot (404).
+        Neither response proves completion or extends supervision.
+        """
+        plan = run["plan"]
+        task = run["task_id"]
+        before = run["before"]
+        deadline = min(deadline, time.monotonic() + .06)
+        while True:
+            now = time.monotonic()
+            report = s["review"]
+            latest = s["latest"]
+            top = s["cameras"]["top"]
+            if (not lease or not session or now >= deadline or "stop_requested" in run
+                    or self.review_agent.session != session or now - self.attended > 1
+                    or s["controller"] is not True or s["moving"] is not False
+                    or s["measurement_source"] != self.source or not tactile_ready(s)
+                    or top["state"] != "streaming" or not 0 <= top["age_s"] < .5
+                    or not 0 <= now - s["feedback_at"] <= .11
+                    or s["instance"] != before["instance"] or latest["instance"] != s["instance"]
+                    or type(s["stop_epoch"]) is not int or s["stop_epoch"] != before["stop_epoch"]
+                    or latest["id"] != task or latest["plan_id"] != plan["id"]
+                    or report["task_id"] != task or report["state"] != "complete"
+                    or any(report[k] != plan[k] or latest[k] != plan[k]
+                           for k in ("rollout_id", "trajectory_digest"))):
+                raise ValueError
+            if s["task"] is None:
+                if (latest["status"] != "done" or latest["outcome"] != "verified"
+                        or latest["stop_unconfirmed"] is not False or latest["holding"] != s["holding"]):
+                    raise ValueError
+                return s
+            # Only wait for publication of this already completed owner record.
+            if s["task"] != latest or latest["status"] != "running":
+                raise ValueError
+            time.sleep(.005)
+            s = self.transport.call("status", expected_lease=lease)
+
+    def monitor(self, run, session, lease):
         agent = self.review_agent
         task = run["task_id"]
         seq = 0
+        deadline = 0
+        closing = None
         _, requires_tactile = plan_scope(run["plan"])
         try:
             while True:
-                s = self.read_station("status")
+                s = self.transport.call("status", expected_lease=lease)
                 current = s["task"] or s["latest"]
                 if current["id"] != task or s["instance"] != run["before"]["instance"]:
                     raise ValueError
+                if closing is not None or ("rollout_id" in run and current["status"] == "done"):
+                    s = self._completed_rollout(s, run, session, lease, deadline)
+                    current = s["latest"]
+                    if closing is not None:
+                        run["terminal_heartbeat_http"] = closing
                 point = snapshot(s)
                 run["phase"] = current.get("phase")
                 run["samples"].append(point)
@@ -421,10 +493,23 @@ class Operator(Station):
                         or (requires_tactile and not tactile_ready(s))):
                     raise ValueError
                 if "rollout_id" in run:
-                    beat = self.transport.call("tasks/" + task + "/heartbeat", dict(seq=seq))
-                    if beat["seq"] != seq or beat["status"] != "running":
+                    sent = time.monotonic()
+                    try:
+                        beat = self.transport.call("tasks/" + task + "/heartbeat", dict(seq=seq),
+                                                   expected_lease=lease)
+                    except HeartbeatRejected as exc:
+                        if not seq or sent >= deadline:
+                            raise
+                        closing = exc.status
+                        continue
+                    if (type(beat["seq"]) is not int or beat["seq"] != seq
+                            or beat["status"] not in ("running", "done")):
                         raise ValueError
                     seq += 1
+                    deadline = sent + SUPERVISION_LEASE_S
+                    if beat["status"] == "done":
+                        closing = 200
+                        continue
                 if "during" not in run["frames"]:
                     agent.frame(run, "during", *self.frame(run["camera"]))
                 self.persist(run)
@@ -441,7 +526,7 @@ class Operator(Station):
             with self.lock:
                 if run.get("stop"):
                     agent.reset()
-                self.finished_task = task
+                self.finished_task = (task, run["task_state"])
                 run.update(state=run["task_state"], heartbeat_count=seq)
                 self.active = None
                 self.persist(run)

@@ -138,3 +138,51 @@ def test_model_metadata_cannot_change_review_authority(review):
     assert not caps["motion_gate"]["motion_enabled"]
     sample["controller"] = False
     assert agent.read("/v1/status")["compatible_models"] == []
+
+
+@pytest.mark.parametrize("top,front,expected", [
+    (dict(state="streaming", age_s=.5), dict(state="failed"), "camera_stale:top"),
+    (dict(state="failed"), dict(state="streaming", age_s=.501), "camera_stale:front"),
+    (dict(state="failed"), dict(state="offline"), "workspace_camera_unavailable"),
+    (dict(state="streaming", age_s=.4999), dict(state="failed"), "monitor_unready"),
+    (dict(state="streaming"), dict(state="failed"), "monitor_unready"),
+])
+def test_workspace_camera_reason(review, top, front, expected):
+    agent, status = review
+    status.update(monitor_ready=False, cameras=dict(
+        top=top, front=front, right=dict(state="streaming", age_s=0)))
+    assert agent.read("/v1/status")["readiness_reason"] == expected
+    status.update(monitor_ready=True)
+    assert agent.read("/v1/status")["readiness_reason"] is None
+
+
+@pytest.mark.parametrize("change,reason", [
+    (dict(feedback_age_s=.18), "feedback_stale"),
+    (dict(controller=False), "controller_unavailable"),
+    (dict(moving=True), "moving"),
+    (dict(arms={"right": dict(ok=False)}, monitor_ready=False), "arm_unready:right"),
+])
+def test_readiness_cause(review, change, reason):
+    agent, status = review
+    status.update(change)
+    assert agent.read("/v1/status")["readiness_reason"] == reason
+
+
+def test_revision_binds_encoder_and_geometry_but_not_camera_age(review):
+    agent, status = review
+    arm = status["arms"]["right"]
+    arm.update(motors=[dict(id=1, encoder_rad=.125)], table_z_mm=0., low_z_mm=3.)
+    agent.read("/v1/status")
+    initial = agent.revision()
+    status["cameras"]["top"].update(age_s=.36, fps=9)
+    status.update(feedback_age_s=.04)
+    agent.read("/v1/status")
+    assert agent.revision() == initial
+    for entry, key in [(arm["motors"][0], "encoder_rad"), (arm, "low_z_mm")]:
+        entry[key] += .000001
+        agent.read("/v1/status")
+        assert agent.revision() != initial
+        initial = agent.revision()
+    status["manipulator"] = {"right": {"last_error": "joint out of limits"}}
+    agent.read("/v1/status")
+    assert agent.revision() != initial

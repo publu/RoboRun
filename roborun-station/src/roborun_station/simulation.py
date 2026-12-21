@@ -18,7 +18,11 @@ def serve(world, *, port=None, runs_dir=None, dashboard_port=18130):
 
 
 def dashboard_handler(world, port, runs_dir, assets=None):
+    from roborun_sdk import dashboard_agent
     from roborun_sdk.dashboard_agent import Agent, ParameterBoundsError
+
+    # Older compatible SDK wheels predate structured request errors.
+    request_error = getattr(dashboard_agent, "AgentRequestError", ())
     simulated = getattr(world, "flags", {}).get("simulated", True)
 
     commissioned = getattr(world, "commissioned", False)
@@ -128,8 +132,11 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                     self.headers.get("X-RoboRun-Session"),
                     self.headers.get("X-RoboRun-Sim-Client"),
                 )
+            except request_error as exc:
+                return self.respond(400, exc.payload)
             except ParameterBoundsError as exc:
-                return self.respond(400, dict(error=str(exc)))
+                return self.respond(400, dict(error_code="invalid_proposal", error=str(exc),
+                                              validation_error=str(exc)))
             except (
                 ValueError,
                 TypeError,
@@ -138,12 +145,8 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                 IndexError,
                 AttributeError,
             ):
-                return self.respond(
-                    400,
-                    dict(
-                        error="Invalid request or expired proposal. Reconnect and ask again."
-                    ),
-                )
+                return self.respond(400, dict(error_code="invalid_request",
+                                              error="Check the request fields and use a current proposal."))
             except (RuntimeError, OSError):
                 return self.respond(
                     503,

@@ -29,6 +29,8 @@ ROVER = dict(
     forward=dict(frame="base +x", parameters=dict(cm=["cm", 1, 50])),
     turn=dict(frame="counterclockwise", parameters=dict(degrees=["deg", -90, 90])),
 )
+WHEEL_RADIUS_M = 0.08
+HALF_TRACK_M = 0.17
 
 
 def rover(args):
@@ -268,8 +270,8 @@ class World:
                 raise ValueError
             return target
         distance = value / 100 if tool == "forward" else 0
-        arc = 0.17 * math.radians(value) if tool == "turn" else 0
-        return np.array([distance - arc, distance + arc]) / (0.08 * seconds)
+        arc = HALF_TRACK_M * math.radians(value) if tool == "turn" else 0
+        return np.array([distance - arc, distance + arc]) / (WHEEL_RADIUS_M * seconds)
 
     def preview(self, action):
         target = self.target(action, 1)
@@ -415,7 +417,16 @@ class World:
     def integrate(self, task, target, seconds, rows):
         start = time.monotonic()
         initial = self.d.ctrl.copy()
-        for i in range(seconds * 100 + (1 if self.arm else 51)):
+        drive_ticks = seconds * 100
+        action = task["action"]
+        turning = not self.arm and self.actions[action["tool"]] == "turn"
+        if turning:
+            # The yaw hinge is continuous. Allow up to 0.5 s extra for slip,
+            # then retain the normal 0.5 s zero-command settling interval.
+            goal = self.d.qpos[3] + math.radians(action["arguments"]["degrees"])
+            speed_limit = abs(target[1])
+            drive_ticks += 50
+        for i in range(drive_ticks + (1 if self.arm else 51)):
             time.sleep(max(0, start + i * 0.01 - time.monotonic()))
             with self.lock:
                 if task["status"] != "running":
@@ -425,8 +436,14 @@ class World:
                     mj.mj_forward(self.m, self.d)
                 if self.arm:
                     self.d.ctrl[:] = initial + (target - initial) * min(1, (i + 1) / 75)
+                elif turning and i < drive_ticks:
+                    # Close the loop on chassis yaw at 100 Hz. Keep wheel
+                    # speeds within the previewed limits even if obstructed.
+                    yaw_rate = 14.0 * (goal - self.d.qpos[3])
+                    speed = np.clip(yaw_rate * HALF_TRACK_M / WHEEL_RADIUS_M, -speed_limit, speed_limit)
+                    self.d.ctrl[:] = (-speed, speed)
                 else:
-                    self.d.ctrl[:] = target if i < seconds * 100 else 0
+                    self.d.ctrl[:] = target if i < drive_ticks else 0
                 if i % 5 == 0:
                     row = self.sample()
                     jpeg, stamp = self.frame(

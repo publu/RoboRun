@@ -5,11 +5,66 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from roborun_sdk import Robot, RobotError
 from roborun_sdk.vlm_live import LivePort
+
+
+@pytest.mark.skipif(os.getenv("ROBORUN_TEST_MUJOCO_STATION") != "1", reason="requires MuJoCo and EGL")
+def test_rover_relative_turns_and_stop():
+    from roborun_sdk.sim_station import World
+
+    world = World(SimpleNamespace(kind="rover", goal=(1.6, .42), obstacle=(1, -.32)))
+
+    def start(action):
+        plan = world.post("/v1/plans", dict(provider="direct", steps=[action], execute=False), "driver")["plan"]
+        return world.post(f"/v1/plans/{plan['id']}/execute", dict(approve=True), "driver")["task"]
+
+    try:
+        for degrees, tolerance in [(None, 1), (45, 2), (-30, 2), (90, 3)]:
+            action = (dict(tool="turn", arguments=dict(degrees=degrees)) if degrees is not None
+                      else dict(tool="forward", arguments=dict(cm=20)))
+            before = world.sample()
+            limit = abs(world.target(action, 1)[1])
+            task = start(action)
+            world.worker.submit(lambda: None).result(timeout=10)
+            replay = world.get("/v1/sim/replay/" + task["id"])
+            assert task["status"] == "done" and not replay["physical_accuracy_eligible"]
+            assert all(max(map(abs, row["ctrl"])) <= limit for row in replay["rows"])
+            after = task["after"]
+            a, b = before["base"], after["base"]
+            actual = (math.degrees(b["yaw"] - a["yaw"]) if degrees is not None
+                      else 100 * (b["x"] - a["x"]))
+            print(action, actual)
+            assert actual == pytest.approx(degrees if degrees is not None else 20, abs=tolerance)
+            assert world.measure(dict(before=before, measured=after, proposal=action))["outcome"] == "success"
+
+        action = dict(tool="turn", arguments=dict(degrees=90))
+        before = world.sample()
+        task = start(action)
+        deadline = time.monotonic() + 3
+        while len(world.get("/v1/sim/replay/" + task["id"])["rows"]) < 7:
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        assert world.post("/v1/stop", {}, None)["confirmed"]
+        world.worker.submit(lambda: None).result(timeout=3)
+        replay = world.get("/v1/sim/replay/" + task["id"])
+        assert task["status"] == "stopped" and 7 <= len(replay["rows"]) < 41
+        assert all(row["front_jpeg"] for row in replay["rows"])
+        after = task["after"]
+        partial = math.degrees(after["base"]["yaw"] - before["base"]["yaw"])
+        print("stopped", partial, len(replay["rows"]))
+        assert 0 < partial < 87
+        assert not any(after["qvel"]) and not any(after["ctrl"])
+        assert world.sample()["qpos"] == after["qpos"]
+        assert world.measure(dict(before=before, measured=after, proposal=action))["outcome"] == "miss"
+    finally:
+        for pool, renderer in [(world.worker, world.recorder), (world.camera_worker, world.renderer)]:
+            pool.submit(renderer.close).result()
+            pool.shutdown()
 
 
 def check_landmarks(row, kind):

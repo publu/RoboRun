@@ -11,6 +11,12 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.10
+
+- Dashboard review now separates readiness, pose changes and model errors. Camera and motion previews adapt to the selected robot.
+- Supervised rollouts verify the station’s terminal record when the final renewal overlaps completion.
+- MuJoCo rover turns use measured yaw feedback and bounded wheel speeds.
+
 ## 0.1.9
 
 - The dashboard shows live arm landmarks when available, per-arm checks, explicit stop confirmation, and replay and correction steps.

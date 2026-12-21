@@ -73,6 +73,52 @@ def compatible_models(world):
     ]
 
 
+REQUEST_ERRORS = {
+    "invalid_request": "Check the request fields and use a current proposal.",
+    "session_expired": "Station session expired. Reconnect and allow sharing again.",
+    "consent_missing": "Allow sharing for the selected camera and model, then retry.",
+    "model_unavailable": "Planner unavailable. Check the model connection and verify it again.",
+    "camera_unavailable": "No fresh frame from the selected camera. Check the stream or select another camera.",
+    "readiness_dropped": "Robot readiness changed. Wait for fresh feedback and request a new preview.",
+    "revision_changed": "Robot pose, interlocks or station revision changed. Check the live readings and request a new preview.",
+    "request_cancelled": "Request stopped or replaced. No proposal was created.",
+    "proposal_expired": "This proposal expired. Request a new preview.",
+    "invalid_proposal": "Proposal failed station validation. No action is available.",
+}
+READINESS_MESSAGES = {
+    "feedback_stale": "Controller feedback is stale. Wait for fresh readings.",
+    "controller_unavailable": "Controller unavailable. Check the station connection.",
+    "camera_stale:top": "Top camera is stale. Wait for fresh top or front feedback.",
+    "camera_stale:front": "Front camera is stale. Wait for fresh top or front feedback.",
+    "workspace_camera_unavailable": "No workspace camera is streaming. Check top and front.",
+    "arm_unready:left": "Left arm feedback is unavailable. Check diagnostics.",
+    "arm_unready:right": "Right arm feedback is unavailable. Check diagnostics.",
+    "moving": "Robot is moving. Wait for it to stop.",
+    "monitor_unready": "Workspace monitor is not ready. Check station diagnostics.",
+}
+
+
+class AgentRequestError(ValueError):
+    """Public error data is chosen here, never interpolated from an exception."""
+
+    def __init__(self, code, reason=None):
+        message = REQUEST_ERRORS[code]
+        self.payload = dict(error_code=code, error=message)
+        if code == "readiness_dropped" and isinstance(reason, str) and reason in READINESS_MESSAGES:
+            self.payload.update(readiness_reason=reason, error=READINESS_MESSAGES[reason])
+        super().__init__(self.payload["error"])
+
+
+class RequestCancellation(threading.Event):
+    """Each in-flight turn keeps its own cause through recovery and subsequent turns."""
+
+    failure = None
+
+    def check(self):
+        if self.is_set():
+            raise self.failure or AgentRequestError("request_cancelled")
+
+
 class ParameterBoundsError(ValueError):
     """Only advertised fields and numeric values are safe to display."""
 
@@ -182,7 +228,9 @@ def omit_invalid(run):
         raw = run.pop("raw", None)
         run.pop("parsed", None)
         run.pop("predicted_effect", None)
-        run.update(raw_omitted=True, answer=None, proposal=None)
+        run.update(raw_omitted=True, answer=None, proposal=None, error_code="invalid_proposal",
+                   error=REQUEST_ERRORS["invalid_proposal"])
+        run.setdefault("validation_error", REQUEST_ERRORS["invalid_proposal"])
         if isinstance(raw, str):
             data = raw.encode("utf-8", "replace")
             run.update(raw_length=len(data), raw_sha256=hashlib.sha256(data).hexdigest())
@@ -212,9 +260,10 @@ class Agent:
         self.reset()
         for path in self.root.glob("*/run.json"):
             r = json.loads(path.read_text())
-            if r["profile"] == world.profile and r["state"] == "invalid" and (
-                    "raw" in r or "parsed" in r or r.get("answer") is not None):
-                save(path, omit_invalid(r))
+            if r["profile"] == world.profile and r["state"] == "invalid":
+                clean = omit_invalid(dict(r))
+                if r != clean:
+                    save(path, clean)
             if r["profile"] == world.profile and r["state"] in (
                 "executing",
                 "proposed",
@@ -222,16 +271,20 @@ class Agent:
                 r.update(state="interrupted")
                 save(path, r)
 
-    def reset(self):
+    def reset(self, *, failure=None):
         self.consent = []
-        self.invalidate()
+        self.invalidate(failure=failure)
 
-    def invalidate(self, state="expired"):
+    def invalidate(self, state="expired", *, failure=None):
         if hasattr(self, "cancel"):
+            if not self.cancel.is_set():
+                self.cancel.failure = failure
             self.cancel.set()
-        self.cancel = threading.Event()
+        self.cancel = RequestCancellation()
         if getattr(self, "pending", None):
             old = dict(self.pending[0], state=state)
+            if failure:
+                old.update(failure.payload)
             if state == "aborted":
                 old.update(outcome="no motion", feedback="Review aborted before approval.")
             save(self.root / old["id"] / "run.json", old)
@@ -281,28 +334,42 @@ class Agent:
         try:
             s = self.w.get("/v1/status")
         except (OSError, RuntimeError, KeyError, ValueError, TypeError):
-            self.reset()
+            self.reset(failure=AgentRequestError("readiness_dropped", "controller_unavailable"))
             self.session = None
             raise
         connected = s.get("review_connected", s["ok"])
         if not connected:
-            self.reset()
+            self.reset(failure=AgentRequestError("readiness_dropped", s.get("readiness_reason")))
             if "review_connected" in s:
                 self.session = None
         elif not s["ok"] and (self.pending or self.token == self.task_token):
-            self.invalidate()
+            self.invalidate(failure=AgentRequestError("readiness_dropped", s.get("readiness_reason")))
         return s
+
+    def check_request(self, camera, mode, cancel=None):
+        if cancel is not None:
+            cancel.check()
+        if camera not in self.consent:
+            raise AgentRequestError("consent_missing")
+        try:
+            status = self.station_status()
+        except (OSError, RuntimeError, KeyError, ValueError, TypeError):
+            raise AgentRequestError("readiness_dropped", "controller_unavailable") from None
+        if not ready_for_request(status, mode):
+            raise AgentRequestError("readiness_dropped", status.get("readiness_reason"))
+        if cancel is not None:
+            cancel.check()
 
     def read(self, path):
         w = self.w
         if path in ("/v1/status", "/v1/capabilities"):
             with w.lock:
                 s = self.station_status()
-                if self.pending and (
-                    time.monotonic() > self.pending[1]
-                    or self.pending[0]["revision"] != self.revision()
-                ):
-                    self.invalidate()
+                if self.pending:
+                    if time.monotonic() > self.pending[1]:
+                        self.invalidate(failure=AgentRequestError("proposal_expired"))
+                    elif self.pending[0]["revision"] != self.revision():
+                        self.invalidate(failure=AgentRequestError("revision_changed"))
                 connected = s.get("review_connected", s["ok"])
                 return dict(
                     s,
@@ -354,6 +421,7 @@ class Agent:
                                 "created",
                                 "instruction",
                                 "state",
+                                "error_code", "validation_error", "raw_omitted",
                                 "outcome",
                                 "simulated",
                                 "physical_accuracy_eligible",
@@ -418,7 +486,7 @@ class Agent:
                 self.session = uuid.uuid4().hex
                 return dict(session=self.session)
             if not session or session != self.session:
-                raise ValueError
+                raise AgentRequestError("session_expired")
             if op == "disconnect":
                 self.reset()
                 self.session = None
@@ -436,7 +504,7 @@ class Agent:
                 self.status = "unchecked"
                 return self.read(path)
             if op == "consent":
-                self.reset()
+                self.reset(failure=AgentRequestError("consent_missing"))
                 if not isinstance(b["cameras"], list):
                     raise ValueError
                 if b["cameras"]:
@@ -469,14 +537,11 @@ class Agent:
             if op == "ask":
                 mode = request_mode(b)
                 camera = b.get("camera", w.names[0])
-                if (
-                    camera not in self.consent
-                    or not ready_for_request(self.station_status(), mode)
-                    or not isinstance(b["instruction"], str)
-                    or len(b["instruction"]) > 4096
-                    or not b["instruction"].strip()
-                ):
-                    raise ValueError
+                if (not isinstance(camera, str) or camera not in w.names
+                        or not isinstance(b.get("instruction"), str)
+                        or len(b["instruction"]) > 4096 or not b["instruction"].strip()):
+                    raise AgentRequestError("invalid_request")
+                self.check_request(camera, mode)
                 self.invalidate()
                 self.task_token = self.token if mode == "task" else None
                 revision = self.revision()
@@ -505,11 +570,15 @@ class Agent:
                     self.reset()
                 save(self.config, dict(self.model, **self.identity()))
                 return self.read("/v1/agent/model")
-        jpeg, stamp = w.frame(camera)
+        try:
+            jpeg, stamp = w.frame(camera)
+        except (OSError, RuntimeError, ValueError):
+            cancel.check()
+            raise AgentRequestError("camera_unavailable") from None
         with w.lock:
-            if (token != self.token or camera not in self.consent
-                    or not ready_for_request(self.station_status(), mode)):
-                raise ValueError
+            self.check_request(camera, mode, cancel)
+            if token != self.token:
+                raise AgentRequestError("request_cancelled")
         context = dict(
             instruction=b["instruction"],
             camera=camera,
@@ -533,21 +602,22 @@ class Agent:
         try:
             raw = endpoint.raw(context, jpeg, cancel=cancel) if codex else endpoint.raw(context, jpeg)
         except InterruptedError:
-            raise ValueError("Request cancelled") from None
-        except RuntimeError as exc:
+            cancel.check()
+            raise AgentRequestError("request_cancelled") from None
+        except (RuntimeError, OSError) as exc:
             with w.lock:
+                cancel.check()
                 if token == self.token:
                     self.status = "unavailable"
                     self.model_error = str(exc) if isinstance(exc, PlannerError) else None
                     self.reset()
-            raise
+            raise AgentRequestError("model_unavailable") from None
         with w.lock:
-            if (
-                token != self.token
-                or not ready_for_request(self.station_status(), mode)
-                or revision != self.revision()
-            ):
-                raise ValueError
+            self.check_request(camera, mode, cancel)
+            if token != self.token:
+                raise AgentRequestError("request_cancelled")
+            if revision != self.revision():
+                raise AgentRequestError("revision_changed")
             self.status = "ready"
             rid = uuid.uuid4().hex
             folder = self.root / rid
@@ -580,13 +650,14 @@ class Agent:
                 if not isinstance(parsed, dict):
                     raise ValueError
                 action = proposal_for_run(r, parsed)
+                if action is not None:
+                    validate(tools, action)
                 if not isinstance(parsed.get("answer"), str):
                     raise ValueError
                 r["answer"] = parsed["answer"]
                 if action is None and mode == "task":
                     r["predicted_effect"] = parsed.get("predicted_effect")
                 if action is not None:
-                    validate(tools, action)
                     w.target(action, 1)
                     if (
                         not isinstance(parsed["predicted_effect"], str)
@@ -697,16 +768,24 @@ class Agent:
     def decide(self, op, b):
         w = self.w
         r, expiry = self.pending or (None, 0)
-        if (
-            not r
-            or r.get("mode") == "describe"
-            or time.monotonic() > expiry
-            or b != {k: r[k] for k in ("proposal_id", "revision")}
-            or not self.station_status()["ok"]
-            or not self.station_status()["ready"]
-            or self.revision() != r["revision"]
-        ):
-            raise ValueError
+        if not r or time.monotonic() > expiry:
+            if r:
+                self.invalidate(failure=AgentRequestError("proposal_expired"))
+            raise AgentRequestError("proposal_expired")
+        if r.get("mode") == "describe" or b != {k: r[k] for k in ("proposal_id", "revision")}:
+            raise AgentRequestError("invalid_request")
+        status = self.station_status()
+        if status["ok"]:
+            status = self.station_status()
+        if not ready_for_request(status, "task"):
+            error = AgentRequestError("readiness_dropped", status.get("readiness_reason"))
+            if self.pending:
+                self.invalidate(failure=error)
+            raise error
+        if self.revision() != r["revision"]:
+            error = AgentRequestError("revision_changed")
+            self.invalidate(failure=error)
+            raise error
         self.pending = None
         path = self.root / r["id"] / "run.json"
         if not self.flags["simulated"]:

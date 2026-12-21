@@ -15,8 +15,8 @@
     <span id="profile" class="station-sub">Station</span><span id="connection">Offline</span><span class="chevron">⌄</span>
   </button>
   <nav class="header-actions" aria-label="Workspace">
-    <button class="top-button" id="telemetryOpen" aria-label="Telemetry" title="Telemetry" disabled>
-      <svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 5 16 3-8h4"/></svg><span>Telemetry</span><i id="healthDot" class="dot"></i>
+    <button class="top-button" id="telemetryOpen" aria-label="Diagnostics" title="Diagnostics" disabled>
+      <svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 5 16 3-8h4"/></svg><span>Diagnostics</span><i id="healthDot" class="dot"></i>
     </button>
     <button class="top-button" id="historyOpen" aria-label="History" title="History" disabled>
       <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2"/></svg><span>History</span>
@@ -37,7 +37,7 @@
     <div class="bottom-tools">
       <button id="fit" aria-label="Fill view" class="small-button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></svg><span id="fitLabel">View</span></button>
       <label class="small-button camera-menu"><svg viewBox="0 0 24 24"><path d="M3 6h5l2-3h4l2 3h5v14H3z"/><circle cx="12" cy="13" r="4"/></svg>Camera<select id="camera" aria-label="Camera"></select></label>
-      <button class="small-button" id="actionsOpen" aria-expanded="false">Actions <span>⌃</span></button>
+      <button class="small-button" id="actionsOpen" aria-expanded="false">Tools <span>⌃</span></button>
       <button class="small-button" id="poseOpen" hidden>Status</button>
       <div id="actions" class="glass popover" hidden></div>
     </div>
@@ -51,24 +51,8 @@
             <pattern id="gridDots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#ffffff19"/></pattern>
             <marker id="arrow" viewBox="0 0 4 4" refX="4" refY="2" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L4 2 0 4" fill="var(--preview)"/></marker>
             <path id="diamond" d="M0 -5L5 0 0 5 -5 0Z"/>
-            <g id="frontGrid">
-              <rect width="176" height="150" rx="10" stroke="#ffffff10" fill="#ffffff06"/>
-              <path d="M0 110h176v40H0Z" fill="url(#hatch)"/>
-              <path d="M0 110h176" stroke="#ffffff50"/>
-              <path d="M0 10h5M0 35h5M0 60h5M0 85h5M0 135h5" stroke="#ffffff30"/>
-            </g>
-            <g id="dual">
-              <use href="#frontGrid"/><text x="9" y="15">FRONT</text>
-              <path d="M0 127.5h176" stroke="#e3b47c99" stroke-dasharray="3 3"/>
-              <text x="6" y="124" fill="#e3b47c">−35</text>
-              <rect x="184" width="104" height="150" rx="10" fill="#ffffff06" stroke="#ffffff10"/>
-              <text x="193" y="15">PLAN</text>
-              <rect x="229" y="132" width="14" height="8" rx="3" fill="#ffffff38"/>
-            </g>
-            <g id="single"><use href="#frontGrid" transform="scale(1.636 1)"/><text x="10" y="15">SIDE</text></g>
-            <g id="roverGrid"><rect width="288" height="150" rx="10" fill="url(#gridDots)"/><text x="10" y="15">N ↑</text></g>
+            <g id="roverGrid"><rect width="288" height="150" rx="10" fill="url(#gridDots)"/><text x="10" y="15">x →</text></g>
             <g id="roverMark"><path d="M-6 -5H2L7 0 2 5H-6L-1 0Z"/><path d="M7 0H23" stroke="#ffffff80"/></g>
-            <g id="zoomBox"><rect x="-28" y="-28" width="56" height="56" rx="9" fill="#1b1b1b" stroke="#c3a9e566"/><path d="M-18 13v3h36v-3" stroke="var(--preview)"/></g>
           </defs>
           <g id="drawing"></g>
         </svg>
@@ -81,6 +65,7 @@
     </aside>
   </section>
   <div class="status-stack">
+    <div id="firstLoop" class="glass" hidden><span>Model</span><span>Sharing</span><span>Ask</span></div>
     <div id="noticeBar" class="notice glass" hidden><i class="dot warn"></i><span id="notice" role="status"></span>
       <button class="text-button" id="details">Details</button><button class="close" id="dismiss" aria-label="Dismiss notice">×</button>
     </div>
@@ -88,8 +73,10 @@
     </div>
   <div class="center-stack">
     <section class="activity glass" id="activity" hidden>
-      <div class="row"><strong id="activityTitle"></strong><span class="chip" id="unverified" hidden>Unverified model text</span><button class="close" id="activityClose" aria-label="Dismiss activity">×</button></div>
+      <button id="retryStop" hidden>Retry Stop</button>
+      <div class="row"><strong id="activityTitle"></strong><button class="close" id="activityClose" aria-label="Dismiss activity">×</button></div>
       <div id="activityBody">
+        <span class="chip" id="unverified" hidden>Unverified model text</span>
         <div id="verdict" hidden><i id="verdictDot" class="dot"></i><strong id="verdictText"></strong></div>
         <div id="guards" hidden></div>
         <div id="answer" aria-live="polite"></div>
@@ -97,7 +84,8 @@
         <div id="binding" hidden><strong id="deadline"></strong><details id="planDetails"><summary>Plan details</summary><div class="mono" id="plan"></div><div id="explanation"></div></details></div>
         <div id="decision" hidden><label class="share" id="confirmSite" hidden><input id="onSite" type="checkbox">I am on site. I checked the workspace, registration and emergency stop. I will supervise this exact plan.</label><button class="primary" id="approve">Approve</button> <button id="reject">Reject</button></div>
       </div>
-      <div class="row" id="activityLinks"><button id="quickTake" hidden>Take over &amp; correct</button><button id="quickReplay" hidden>Replay</button><button class="text-button" id="runOpen">Run details ↗</button></div>
+      <div id="provenance"></div>
+      <div class="row" id="activityLinks"><button id="quickTake" hidden>Correct</button><button id="quickReplay" hidden>Replay</button><button class="text-button" id="runOpen">Run details ↗</button></div>
     </section>
     <div class="glass" id="shareBar" hidden><label class="share"><input type="checkbox" id="consent" autocomplete="off"><span id="sharing"></span></label>
       <button id="configure" class="text-button">Model settings</button></div>
@@ -110,9 +98,10 @@
       <button type="button" id="ask" aria-pressed="true" title="Propose task">Task</button>
       <button type="button" id="scene" aria-pressed="false" title="Ask about scene">Scene</button>
     </div>
-    <button class="model-menu" id="model" type="button" aria-expanded="false"><i class="model-orb"></i><span id="modelName">gpt-6.3-astra</span>⌄</button>
-    <button type="button" id="composerStop" class="composer-stop" hidden><i class="stop-square"></i>Stop</button>
+    <button class="model-menu" id="model" type="button" aria-expanded="false"><i class="model-orb"></i><span id="modelName">Choose model</span>⌄</button>
+    <div class="send-slot"><button type="button" id="composerStop" class="composer-stop" hidden><i class="stop-square"></i>Stop</button>
     <button class="send-button" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+    </div>
   </form>
   <button class="mode-caption" id="caption">Enter to send · Esc stops</button>
 </footer>
@@ -120,18 +109,19 @@
   <div class="row"><small>Robot Model Hub</small><button class="close" id="modelClose" aria-label="Close model settings">×</button></div>
   <div class="model-options">
 <button id="astraModel">GPT-6.3 Astra<span>Codex app-server · OpenAI</span></button>
-<button id="localModel">Qwen3-VL-2B<span>Local · Offline</span></button>
-<button id="httpModel">Plug-and-Play Cloud / BYO Endpoint<span>OpenAI / Anthropic-compatible HTTP</span></button>
+<button id="localModel">Qwen3-VL-2B<span>Local · Runs on this computer</span></button>
+<button id="httpModel">Your own endpoint<span>OpenAI- or Anthropic-compatible URL</span></button>
 </div>
 <form id="settings"><label id="protocolField" hidden>Protocol<select id="protocol"><option value="codex">Codex app-server · OpenAI</option><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
-<p id="codexNote">Proposal-only via signed-in Codex app-server (stdio). No shell, MCP tools, or motor access. Inference runs at OpenAI.</p>
+<p id="codexNote">Proposals only. The model cannot run commands or move motors. Images are processed by OpenAI.</p>
 <label id="urlField" hidden>Full inference URL<input id="endpoint" type="url" disabled placeholder="http://127.0.0.1:18080/v1/chat/completions"></label>
-<label>Model ID<input id="name" value="gpt-6.3-astra" required autocomplete="off"></label>
+<label>Model ID<input id="name" placeholder="model-id" value="gpt-6.3-astra" required autocomplete="off"></label>
 <p id="verifiedModel"></p>
 <p id="httpNote" hidden>For authentication set ROBORUN_MODEL_ENDPOINT and ROBORUN_MODEL_KEY on the station. Never paste keys here.</p>
 <button id="saveModel" class="primary">Save &amp; check</button></form>
   <p id="modelStatus" role="status"></p>
-  <label class="share"><input type="checkbox" id="modelConsent" autocomplete="off"><span id="modelSharing"></span></label>
+  <p class="hint" id="checkHint">Check a model to see what will be shared.</p>
+  <label class="share" id="modelShare"><input type="checkbox" id="modelConsent" autocomplete="off"><span id="modelSharing"></span></label>
 </aside>
 <dialog id="connect" aria-label="Station">
   <header class="dialog-heading"><div><small>RoboRun · Workspace</small><h2 tabindex="-1">Connect a station</h2></div>
@@ -144,19 +134,19 @@
     <div id="startHint" hidden>Start a local station with <code>roborun sim arm</code></div><details id="offlineList"><summary id="offlineCount">Not running</summary><div id="offlineStations"></div></details>
     <p hidden id="network">Allow Local Network Access in your browser’s site settings. Check the station URL and make sure the station is running, then retry.</p>
 <details id="address"><summary>Other address</summary><form id="station"><label>Station URL<input type="url" required id="url"></label><button class="primary">Connect</button></form></details>
-    <div class="setup-tabs"><button id="sim" aria-expanded="false">Try in MuJoCo</button><button id="own" aria-expanded="false">Connect my robot</button></div>
+    <div class="setup-tabs"><button id="sim" aria-expanded="false">New here? Try a simulation ›</button><button id="own" aria-expanded="false">Set up my robot ›</button></div>
     <div id="setup" hidden><p>Install in a fresh Python 3.12 environment, then run the station and dashboard in separate terminals.</p>
-<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_station-0.1.9-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_sdk-0.1.9-py3-none-any.whl' mujoco==3.17.0
+<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_station-0.1.10-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_sdk-0.1.10-py3-none-any.whl' mujoco==3.17.0
 roborun sim <span id="kind">arm</span>
 roborun dashboard</pre>
 <label>Simulation <select id="world"><option>arm</option><option>rover</option></select></label></div>
 <div id="custom" hidden><p class="hint">For physical review, run <code>roborun dashboard --t701</code> on the camera host with the SDK cameras extra. Motor control stays local.</p>
-<p>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_station-0.1.9-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_sdk-0.1.9-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
+<p>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_station-0.1.10-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_sdk-0.1.10-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
 </div>
   </div>
 </dialog>
-<dialog id="telemetry" aria-label="Telemetry and diagnostics">
-  <header class="dialog-heading"><div><small>Robot status</small><h2 tabindex="-1">Telemetry &amp; Diagnostics</h2></div>
+<dialog id="telemetry" aria-label="Diagnostics">
+  <header class="dialog-heading"><div><small>Robot status</small><h2 tabindex="-1">Diagnostics</h2></div>
 <button class="stop-button dialog-stop" disabled><span class="stop-square"></span>Stop</button><button class="close" aria-label="Close">×</button></header>
 <div class="dialog-message" role="status" hidden></div>
   <div class="dialog-body">
@@ -186,16 +176,23 @@ roborun dashboard</pre>
   <div class="history-layout">
     <aside><input type="search" id="search" placeholder="Search runs" aria-label="Search runs"><div id="runs"></div><a id="history" hidden href="/history">Robot history ↗</a></aside>
     <div class="history-detail">
+    <details id="evalPanel"><summary>Evals &amp; Comparison</summary>
+      <p>Held-out MSE · lower is better. Evaluations do not activate a policy.</p>
+      <div id="comparisons"></div>
+    </details>
     <p id="historyEmpty">Select a run to review its outcome and camera captures.</p>
     <section id="result" tabindex="-1" aria-label="Run detail" hidden><div class="row"><h2 tabindex="-1">Run detail</h2><small id="scope"></small></div><div class="grid"><div><small>Requested</small><p id="requested"></p></div><div><small>Measured outcome</small><p id="measured"></p></div></div>
-<div id="runSummary"></div><div id="review" hidden>
-<div id="frames"></div><p id="tracking"></p>
-<div class="row"><button id="replay">Replay</button><button id="take">Take over &amp; correct</button></div>
+<div id="historyChips"></div><div id="historyAnswer"></div>
+<details id="historyTechnical"><summary>Run details</summary><div id="runSummary" class="mono"></div><p id="tracking" class="mono"></p></details><div id="review" hidden>
+<div id="frames"></div>
 <div id="player" hidden><img id="recorded" alt="Recorded camera frame"><label>Replay timeline<input type="range" id="timeline" min="0" value="0"></label><p id="metrics"></p></div>
+<div class="row"><button id="replay">Replay</button><button id="take">Take over &amp; correct</button></div>
+
 <form id="correct" hidden><p id="correctionSource"></p><p>Correct from the current robot pose. Check the live camera before approval.</p>
 <label>Action <select id="tool"></select></label><div id="args"></div><button id="reviewCorrection" type="submit">Review correction</button></form>
-<div id="learning" hidden><h3>DAgger Learning</h3><ol class="steps" id="steps"><li>Export LeRobot v2.1</li><li>Train offline policy</li><li>Evaluate candidate</li></ol><div id="scores"></div><p id="pair"></p>
-<div class="row"><button id="export">Export LeRobot v2.1</button><button id="train">Train offline policy</button><button id="eval">Evaluate candidate</button></div>
+<div id="learning" hidden><h3>DAgger Learning</h3><div id="scores"></div>
+<div id="steps" class="steps"><button id="export"></button><button id="train"></button><button id="eval"></button></div>
+<p id="pair"></p>
 <p id="report"></p></div>
 <p role="status" id="progress"></p></div></section>
 
@@ -212,7 +209,7 @@ roborun dashboard</pre>
 <div id="inputs"></div><button id="requestPreview" type="submit">Request station preview</button></form>
     <p id="operatorPhase" role="status"></p><div id="operatorReview"></div>
     <p id="taskState"></p>
-    <p class="hint">The stop snapshot records the first response. The final outcome may arrive later.</p>
+    <p class="hint">The station confirms Stop. The final result appears in History.</p>
   </div>
 </dialog>
 </body></html>

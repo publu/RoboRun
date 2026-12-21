@@ -137,10 +137,12 @@ serve(world,port=18122)
     with pytest.raises(HTTPError) as err:
         post("ask", instruction="Describe the scene")
     assert err.value.code == 400
+    assert json.load(err.value)["error_code"] == "consent_missing"
     post("consent", cameras=["mast_cam"], data=["jpeg", "instruction", "tools"])
     with pytest.raises(HTTPError) as err:
         post("ask", instruction="Describe the scene")
-    assert err.value.code == 503
+    assert err.value.code == 400
+    assert json.load(err.value)["error_code"] == "model_unavailable"
     post("session")
     with pytest.raises(HTTPError):
         post("approve", proposal_id="expired", revision=caps["revision"])
@@ -193,6 +195,12 @@ def test_description_discards_even_valid_tools():
         request_mode({"mode": "unknown"})
 
 
+# PyAV 19 warns on the shared dataset writer's legacy proxies. Keep the
+# exception local to this round-trip test and leave other warnings visible.
+@pytest.mark.filterwarnings(
+    r"ignore:VideoStream\.(width|height|pix_fmt|options) is deprecated; use VideoStream\.cctx\."
+    r"(width|height|pix_fmt|options) instead$:DeprecationWarning:roborun_sdk.dataset$"
+)
 def test_sim_mp4_standalone(launch, tmp_path):
     """Export actual MuJoCo frames, then open the MP4 without any sidecars."""
     av = pytest.importorskip("av")
@@ -220,7 +228,7 @@ def test_sim_mp4_standalone(launch, tmp_path):
     def pixels():
         with av.open(str(path)) as video:
             return [
-                (f.time, hashlib.sha256(f.to_ndarray(format="rgb24")).digest())
+                (f.time, hashlib.sha256(f.to_ndarray(format="rgb24").tobytes()).digest())
                 for f in video.decode(video=0)
             ]
 

@@ -62,6 +62,35 @@ def connected(status):
                 and type(age) in (int, float) and 0 <= age < .18)
 
 
+def readiness_reason(status):
+    """Explain the native workspace check without granting readiness locally."""
+    if not connected(status):
+        age = status.get("feedback_age_s")
+        if type(age) not in (int, float) or not 0 <= age < .14:
+            return "feedback_stale"
+        return "controller_unavailable"
+    if not status.get("monitor_ready"):
+        for side in ("left", "right"):
+            if (status.get("arms", {}).get(side) or {}).get("ok") is False:
+                return "arm_unready:" + side
+        # Only top and front qualify. Native monitor accepts an unspecified
+        # age on a streaming camera. Do not infer staleness from missing data.
+        cameras = status.get("cameras") or {}
+        stale = []
+        for name in ("top", "front"):
+            camera = cameras.get(name) or {}
+            if camera.get("state") == "streaming":
+                age = camera.get("age_s")
+                if type(age) in (float, int) and age >= .5:
+                    stale.append(name)
+                else:
+                    return "monitor_unready"
+        if stale:
+            return "camera_stale:" + stale[0]
+        return "workspace_camera_unavailable" if cameras else "monitor_unready"
+    return "moving" if status.get("moving") else None
+
+
 def tactile_ready(status):
     tactile = status.get("tactile") or {}
     return (tactile.get("ok") is True and tactile.get("status") == "fresh"
@@ -276,6 +305,7 @@ class Station:
             if all(points.values()):
                 telemetry["link_points_m"] = points
         return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance, **review,
+                    readiness_reason=readiness_reason(s),
                     moving=s["moving"], motion_gate=self.motion_gate, agent_review=True,
                     telemetry=telemetry, **self.flags)
 
