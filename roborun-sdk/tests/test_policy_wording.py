@@ -23,6 +23,7 @@ SAMPLES = [
     'the Roborun API could not be reached', 'Manifest service at gw.example unreachable', 'behind a captive portal',
     'no camera measured it', 'Face blur could not run', 'the face detector model', 'your rules file failed',
     'Tasks need a depth camera',
+    'Provider cannot read wrist-camera clips for this session',
 ]
 
 

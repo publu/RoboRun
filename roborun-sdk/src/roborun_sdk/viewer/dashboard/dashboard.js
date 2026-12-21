@@ -1,5 +1,5 @@
 'use strict';
-const UI_VERSION="0.1.17";
+const UI_VERSION="0.1.18";
 function refreshAssets(){
   if(getComputedStyle(document.documentElement).getPropertyValue('--ui').trim().replace(/["']/g,'')===UI_VERSION)return false;
   const url=new URL(location.href),key='roborun.ui.'+UI_VERSION;
@@ -49,14 +49,24 @@ function catalogState(state){
 let verified='', statusEpoch=0;
 let stopSnapshot=null,loopComplete=false,unavailableChoice='';
 const requestFacts=new Map();
-function provenance(r){
+function provenance(r,view){
   const info=requestFacts.get(r.id);
   const model=r.selected_model||r.model?.model||info?.model;
   const seconds=r.elapsed_s??r.latency_s??r.timing?.total_s??(r.latency_ms!=null?r.latency_ms/1000:info?.elapsed);
   const camera=r.camera||info?.camera;
-  write('provenance',[modelDisplay(model)|| (r.parent_id?'Human correction':r.plan?'Station plan':''),
+  // Compare station monotonic stamps only. The live JPEG's age anchors
+  // the estimate, independently of model latency or the browser wall clock.
+  const before=r.frames?.before;
+  const source=before?.stamp??before?.capture_monotonic_ns;
+  const estimate=view?.id===camera&&lastFrame&&stamp&&Number.isFinite(source)&&source>0?
+    view.elapsed+(stamp-source)/1e9:null;
+  const reported=before?.age_s??r.frame_age_s;
+  const age=Number.isFinite(estimate)&&estimate>=0?'≈'+ageLabel(estimate)+' ago':
+    Number.isFinite(reported)&&reported>=0?ageLabel(reported)+' at preview':'';
+  const text=[modelDisplay(model)||(r.parent_id?'Human correction':r.plan?'Station plan':''),
     Number.isFinite(seconds)?formatLatency(seconds*1000):'',
-    camera?(model?'1 image, ':'')+titleCase(camera):''].filter(Boolean).join(' · '));
+    camera?(age?'Source · ':model?'1 image, ':'')+titleCase(camera):'',age].filter(Boolean).join(' · ');
+  if($('provenance').textContent!==text)write('provenance',text);
 }
 let readinessGaps=0,critical=false,stopShown=false,stopFailure='',poseTime=0,planDuration=1;
 const trail=[],checkedModels=new Map();
@@ -176,7 +186,9 @@ const node=(tag,text='',className='')=>{
 const titleCase=s=>s.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 const setDot=(id,tone)=>$(id).className='dot '+tone;
 const modeLabel=()=>caps?.simulated?'Simulated':caps?.commissioned&&caps.motion_gate?.mode!=='review_only'?'Commissioned':'Review only';
-const waitingForFeedback=()=>!!(caps?.review_connected&&(!caps.ok||caps.ready===false));
+const staleCameraId=reason=>/^camera_stale:([\w-]+)$/.exec(reason)?.[1];
+const cameraHold=()=>caps?.ok===false&&staleCameraId(caps.readiness_reason);
+const waitingForFeedback=()=>!!(cameraHold()||caps?.review_connected&&(!caps.ok||caps.ready===false));
 function panel(id,open){
   if(open&&id==='config')panel('actions',false);
   if(id==='actions'&&open===$('actions').hidden){resetFastCheck();if(open)anchor()}
@@ -556,7 +568,7 @@ function catalogLine(e){
   const state=entryState(e);
   if(e.category==='fast_check'){
     const ms=e.latency?.source==='measured'?e.latency.last_ms:null,cal=e.calibration;
-    const calibration=outsideView(e)?"Not calibrated for this view · answers Can't tell":
+    const calibration=outsideView(e)?"Not calibrated for this view · answers can't tell":
       cal?.calibrated&&cal.applies_to_this_view===true&&cal.domain?
         'Calibrated for '+String(cal.domain).replaceAll('_',' ')+' · '+titleCase(cal.view||$('camera').value)+' view':'';
     return [calibration,Number.isFinite(ms)?formatLatency(ms,true)+' last':'Not run yet',
@@ -661,8 +673,9 @@ function rowFor(e,quick=false){
 function recommend(container){
   // A search may hide the selected row without changing the active model.
   if(container.querySelector('.catalog-row:is([data-state="in_use"],[data-state="active"])'))return;
-  if(container!==$('quickModels')&&categoryRows(section).some(e=>
-    e.active===true||e.state==='in_use'||['in_use','active'].includes(entryState(e))))return;
+  const planners=container===$('quickModels')||section==='planner'||section==='local';
+  if(entries().some(e=>(planners?isPlanner(e):e.category===section)&&
+    (e.active===true||e.state==='in_use'||['in_use','active'].includes(entryState(e)))))return;
   for(const action of ['use','check','use_for_fast_check']){
     const next=container.querySelector('.catalog-action[data-action="'+action+'"]:enabled');
     if(next){next.classList.add('primary');return}
@@ -931,9 +944,9 @@ function openModelDetails(id,trigger,edit=false){
       change.onclick=()=>openModelDetails(id,trigger,true);actions.append(change);
     }
   }
-  if(isPlanner(e)){
+  if(isPlanner(e)&&!setup){
     const spec=plannerSpec(e);
-    if(!setup&&spec&&['in_use','verified'].includes(entryState(e))&&checkedModels.has(modelKey(spec))){
+    if(spec&&['in_use','verified'].includes(entryState(e))&&checkedModels.has(modelKey(spec))){
       const compare=node('button','Compare on a frame','primary');
       compare.disabled=checkedModels.size<2||!compatibleCamera(e);
       if(compare.disabled){
@@ -1134,12 +1147,13 @@ function clearForPlan(gate,plan){
     gate.operator_guards?.length===0&&sides.every(side=>gate.arm_interlocks[side]?.length===0)&&
     ((direct&&!step.requires_tactile&&!step.tactile&&!plan.requires_tactile&&!plan.tactile)||gate.tactile_ready===true);
 }
-function planState(){
+function planState(camera=cameraState()){
   const run=current,plan=run?.plan;
   const armed=plan&&pending===run;
   const left=armed?Math.max(0,Math.ceil(plan.expires_at-Date.now()/1000)):0;
-  const ready=!!(live&&caps?.commissioned&&armed&&left&&!emptyPlan(plan)&&plan.executable&&
+  const eligible=!!(live&&caps?.commissioned&&armed&&left&&!emptyPlan(plan)&&plan.executable&&
     run.guard_reasons?.length===0&&clearForPlan(caps.motion_gate,plan)&&!lost&&!moving&&!busy&&!stopping);
+  const ready=eligible&&!waitingForFeedback()&&approvalCameraReady(camera);
   if(plan){
     const state=armed?(left?'armed':'expired'):run.state;
     $('deadline').dataset.state=state;
@@ -1172,9 +1186,9 @@ function planState(){
     write('gateTitle',stopping?'Stopping':dispatching?'Dispatching plan':moving?'Supervised execution':ready?'Check workspace before approval':'Motion blocked');
     $('gate').classList.toggle('ready',ready);
     $('onSite').disabled=!ready;
-    if(!ready)$('onSite').checked=false;
+    if(!eligible)$('onSite').checked=false;
   }else $('onSite').disabled=true;
-  if(pending&&!critical)verdict(pending,ready);
+  if(pending&&!critical)verdict(pending,ready,eligible&&!ready);
   else if(run?.state==='proposed'){
     show('verdict',false);show('guards',false);
   }
@@ -1659,6 +1673,7 @@ function renderNotice(){
   const relevant=waitingForFeedback()||$('pose').hidden||warning.includes('Motion blocked');
   $('poseOpen').classList.toggle('attention',!!warning);
   const showWarning=live&&!retry&&!covered&&relevant&&!critical&&!moving&&!stopping&&warning&&warning!==dismissed;
+  $('noticeBar').classList.toggle('camera-hold',!!cameraHold()&&caps.connected===false);
   show('noticeBar',showWarning);
   write('notice',showWarning?warning:'');
   show('dismiss',!waitingForFeedback());
@@ -1736,7 +1751,7 @@ function pill(id,state,ok){
     setDot('stationDot',tone);
     write('connection',state==='Connected'?'Live':state);
     $('connection').className=tone;
-    $('robot').toggleAttribute('data-feedback-stale',state==='Feedback stale');
+    $('robot').toggleAttribute('data-feedback-stale',state==='Feedback stale'||state==='Camera stale');
     $('robot').setAttribute('aria-label','Station · '+$('profile').textContent+' · '+$('connection').textContent);
   }else{
     if(ok&&verified)write('modelName',modelDisplay(verified));
@@ -1751,6 +1766,31 @@ function updateSharing(){
   const visible=live&&modelReady&&!sharing&&$('config').hidden&&!moving&&!stopping&&!critical&&!pending&&!busy;
   if($('shareBar').hidden===!!visible){show('shareBar',visible);resizeInput()}
 }
+let approvalTimer,missedApproval;
+function approvalCameraReady(view){
+  // Only an attested primary image and this camera's station sample count.
+  // Another camera can keep the station ready while this one is stale.
+  return live&&!lost&&stamp>0&&freshAge(view.stationAge)&&
+    cameraReady({named:view.id,failedAt:0},view);
+}
+function approvalView(view){
+  clearTimeout(approvalTimer);
+  const visible=pending&&!$('approve').hidden;
+  const fresh=visible&&approvalCameraReady(view);
+  if(fresh||pending!==missedApproval)missedApproval=null;
+  const note=!visible||fresh?'':missedApproval?
+    'Selected camera is stale. Wait for a fresh frame before approving.':
+    titleCase(view.id)+' camera is stale — waiting for a fresh frame to approve.';
+  if($('approvalNote').textContent!==note)write('approvalNote',note);
+  show('approvalNote',!!note);
+  if(pending)provenance(pending,view);
+  if(fresh){
+    // Expire the button even if the next frame and status poll are both late.
+    const due=view.now+(browserLimit()-view.elapsed)*1000;
+    approvalTimer=setTimeout(controls,Math.max(1,Math.ceil(due-performance.now())));
+  }
+  return fresh;
+}
 function controls(){
   const camera=cameraState(),elapsed=camera.elapsed*1000,failed=camera.failed;
   if(!lastFrame)freshFramesNeeded=0;
@@ -1759,7 +1799,7 @@ function controls(){
   const fresh=live&&!lost&&!failed&&elapsed<3000&&lastFrame>0;
   const locked=busy||moving||stopping||critical;
   const waiting=waitingForFeedback();
-  const ready=planState();
+  const ready=planState(camera);
   platformControls(locked,fresh);
   if(!$('actions').hidden)fastControls();
   const hold=holdDraft($('instruction').value);
@@ -1776,7 +1816,8 @@ function controls(){
   $('take').disabled=$('quickTake').disabled=$('reviewCorrection').disabled=!fresh||locked||waiting;
   $('requestPreview').disabled=!fresh||locked||waiting||!!pending;
   $('reject').disabled=!live||locked||!pending;
-  $('approve').disabled=$('approve').hidden||!fresh||waiting||locked||!pending||(caps?.commissioned&&(!ready||!$('onSite').checked));
+  const viewReady=approvalView(camera);
+  $('approve').disabled=$('approve').hidden||!viewReady||waiting||locked||!pending||(caps?.commissioned&&(!ready||!$('onSite').checked));
   $('camera').disabled=locked;
   document.querySelector('.camera-menu').hidden=$('camera').options.length<=3;
   $('model').disabled=live&&(critical||lost);
@@ -2513,7 +2554,7 @@ function ageWithLimit(age,limit=cameraLimit()){
   if(known&&limit>=.1&&(label===threshold||age.toFixed(1)===limit.toFixed(1))){
     label=age.toFixed(2)+' s';
     threshold=limit.toFixed(2)+' s';
-    if(label===threshold)label=(age<limit?'<':'≥')+label;
+    if(label===threshold)label=age.toFixed(3)+' s';
   }
   return label+' · limit '+threshold;
 }
@@ -2527,7 +2568,8 @@ function poseStatus(camera){
   if(lost)$('drawing').replaceChildren();
   show('lastKnown',lost);
   write('lastKnown','Last known · '+ago(age));
-  const state=critical?'Stop not confirmed':lost?'Connection lost':camera.stationStale?'Station: stale':
+  const state=critical?'Stop not confirmed':lost?'Connection lost':
+    cameraHold()&&caps.connected===false?'Camera stale':camera.stationStale?'Station: stale':
     !camera.stale&&(!caps?.ok||age>1||caps.readiness_reason==='feedback_stale')?'Feedback stale':
     waitingForFeedback()?'Waiting':camera.stale?'Stale':'Live';
   write('poseState',state);
@@ -2614,7 +2656,7 @@ function feedback(s){
     emergency(false);show('activity',false);write('motion','Unknown');
   }
   poseTime=performance.now();
-  caps.ready=s.ready;caps.readiness_reason=s.readiness_reason;
+  caps.connected=s.connected;caps.ready=s.ready;caps.readiness_reason=s.readiness_reason;
   caps.feedback_age_s=Number.isFinite(s.feedback_age_s)?Math.max(0,s.feedback_age_s):0;
   caps.camera_stale_after_s=s.camera_stale_after_s??caps.camera_stale_after_s;
   caps.describe_allowed=s.describe_allowed??s.scene_allowed??caps.describe_allowed;
@@ -2624,7 +2666,14 @@ function feedback(s){
   const waiting=waitingForFeedback(),gate=s.motion_gate;
   if(waiting)readinessGaps++;
   pill('robot',waiting?'Waiting':'Connected',!waiting);
-  caps.cameras=(s.cameras||caps.cameras).map(c=>({...caps.cameras.find(old=>old.id===c.id),...c,...gate?.cameras?.[c.id]}));
+  // Never inherit an earlier station sample when the current report lacks one.
+  caps.cameras=(s.cameras||caps.cameras).map(c=>{
+    const sample=gate?.cameras?.[c.id];
+    const age=s.cameras?c.age_s:null;
+    const age_s=Number.isFinite(age)&&Number.isFinite(sample?.age_s)?Math.max(age,sample.age_s):
+      sample&&Object.hasOwn(sample,'age_s')?sample.age_s:age;
+    return {...caps.cameras.find(old=>old.id===c.id),...c,...sample,age_s};
+  });
   renderCameras();
   const cameraTime=c=>{
     const age=c.age_s,known=Number.isFinite(age);
@@ -2662,7 +2711,7 @@ function feedback(s){
   const blocked=pending?.plan?!clearForPlan(gate,pending.plan)||!pending.plan.executable||pending.guard_reasons?.length:gate?.global_interlocks?.length||(!gate?.arm_interlocks&&gate?.interlocks?.length);
   setDot('healthDot',waiting||advisory.length||issues.length||failed||blocked?'warn':'good');
   if(waiting)dismissed='';
-  warning=waiting?feedbackReason():
+  warning=cameraHold()?feedbackReason()+'. Controls stay blocked until it recovers.':waiting?feedbackReason():
     [gate&&!caps.commissioned?'Review only':blocked&&!moving&&!dispatching?'Motion blocked':'',issues[0],advisory[0]?.split(' · ')[0]].filter(Boolean).join(' · ');
   renderNotice();
   if(gate){
@@ -2718,7 +2767,7 @@ function padReadings(force){
     .map(([k,value])=>[k==='pad_a'?'Left pad':k==='pad_b'?'Right pad':titleCase(k),value]);
 }
 function basePosition(base,includeHeight=false){
-  const axes=includeHeight?['x','y','z']:['x','y'];
+  const axes=includeHeight&&Number.isFinite(base.z)&&fixed(base.z*100,1)!=='0.0'?['x','y','z']:['x','y'];
   const coords=axes.filter(k=>Number.isFinite(base[k])).map(k=>k+' '+fixed(base[k]*100,1).replace('-','−')+' cm');
   if(Number.isFinite(base.yaw))coords.push(degrees(base.yaw));
   return coords.join(' · ')||'—';
@@ -2736,7 +2785,7 @@ function jointErrors(t){
     if(unit==='m')return fixed(n*1000,2).replace('-','−')+' mm';
     return '—';
   });
-  return values.every(v=>v==='—')?'Unavailable':values.join(' / ');
+  return values.every(v=>v==='—')?'Unavailable':values.map((v,i)=>'J'+(i+1)+' '+v).join(' / ');
 }
 function telemetry(t){
   const lines=[];
@@ -2959,7 +3008,7 @@ function resetPreview(){
   $('activityTitle').removeAttribute('title');
   write('provenance','');
 }
-function verdict(r,ready){
+function verdict(r,ready,waitingForView){
   const plan=r.plan,review=!caps.simulated&&!caps.commissioned;
   const reasons=r.guard_reasons||[];
   const nothing=emptyPlan(plan);
@@ -2968,8 +3017,8 @@ function verdict(r,ready){
   const allow=plan&&!blocked&&!expired&&caps.commissioned;
   const text=nothing?'Nothing to execute':review?'Will not move · Review only':expired?'Proposal expired':blocked?
     'Blocked · '+(reasons.length||1)+' station guard'+(reasons.length>1?'s':''):
-    caps.simulated?'Simulation only':ready?'Ready for on-site approval':'Waiting for station checks';
-  setDot('verdictDot',ready?'good':review||blocked?'warn':'');
+    caps.simulated?'Simulation only':ready?'Ready for on-site approval':waitingForView?'Waiting for a fresh view':'Waiting for station checks';
+  setDot('verdictDot',ready?'good':review||blocked||waitingForView?'warn':'');
   const targetSide=plan?.expected_terminal_pose?.side||motionInfo(r).side;
   const endpoint=plan?.expected_terminal_pose?.tool_xyz_m??motionInfo(r).end;
   const box=workspace(caps.workspace_bounds_m,targetSide);
@@ -3292,7 +3341,7 @@ function heldDetail(job,camera=cameraState(job.camera),subject=job.named===camer
   }else if(camera.elapsed!=null&&camera.elapsed>=limit){
     reason='Browser frame age '+ageWithLimit(camera.elapsed,limit)+'. ';
   }else if(subject.stationStale){
-    reason='The station reports stale camera feedback. ';
+    reason=titleCase(subject.id)+' camera is stale. ';
   }else if(camera.recovering){
     reason='Confirming fresh frames. ';
   }
@@ -3381,15 +3430,17 @@ function cameraState(id=$('camera').value,now=performance.now()){
 }
 function staleCamera(){return cameraState().stale}
 function feedbackLabel(reason){
-  return ({'camera_stale:top':'Top camera feedback is stale','camera_stale:front':'Front camera feedback is stale',
+  const id=staleCameraId(reason);
+  if(id)return titleCase(id)+' camera is stale';
+  return ({
     'arm_unready:left':'Left arm feedback is missing','arm_unready:right':'Right arm feedback is missing',
     feedback_stale:'Controller feedback is stale',controller_unavailable:'Controller unavailable',
     workspace_camera_unavailable:'Workspace cameras unavailable',monitor_unready:'Workspace feedback is missing',
-    moving:'Robot is moving',camera_stale:'Camera feedback is stale',camera_age_missing:'Camera timestamp unavailable',
+    moving:'Robot is moving',camera_stale:'Camera is stale',camera_age_missing:'Camera timestamp unavailable',
     clearance_unavailable:'Clearance not reported',readiness_false:'Station not ready'})[reason];
 }
 function feedbackReason(camera=cameraState()){
-  return feedbackLabel(caps?.readiness_reason)||(camera.stale?titleCase($('camera').value)+' camera feedback is stale':'Waiting for robot feedback');
+  return feedbackLabel(caps?.readiness_reason)||(camera.stale?titleCase($('camera').value)+' camera is stale':'Waiting for robot feedback');
 }
 function retryMessage(job){
   return job.cameraIssue?'Will send when '+titleCase(job.named)+' is fresh':'Will send when feedback returns';
@@ -3487,7 +3538,9 @@ function refreshRetry(camera){
     retryHelp(job);
   }
   const name=titleCase(job.named);
-  const title=recovered?(job.cameraIssue?name+' camera is live again':'Robot feedback restored'):
+  const missed=job.missedCamera&&titleCase(job.missedCamera);
+  const title=missed?missed+' went stale as you sent':
+    recovered?(job.cameraIssue?name+' camera is live again':'Robot feedback restored'):
     job.expiredByTime?'Stopped waiting for '+(job.cameraIssue?name:'robot feedback'):job.title;
   if($('activityTitle').textContent!==title){write('activityTitle',title);$('activityTitle').title=title}
   const detail=heldDetail(job,camera,subject);
@@ -3502,7 +3555,7 @@ function refreshRetry(camera){
       const due=now+(browserLimit()-age)*1000;
       expireOffer(job,Math.min(due,poseTime+2000));
     }
-    const next=recovered?'Ready to send':job.missedCamera?titleCase(job.missedCamera)+' just went stale — waiting for a fresh frame.':
+    const next=recovered?'Ready to send':missed?'Not sent. Try again when '+missed+' is live.':
       checking?'Waiting for station feedback':
       job.expiredByTime&&!job.hadOffer?'Still not live after 30 s':'Waiting for a fresh frame';
     if($('retryStatus').textContent!==next)write('retryStatus',next);
@@ -3616,17 +3669,22 @@ function submit(){
 $('task').onsubmit=handle(submit);
 for(const op of ['approve','reject'])$(op).onclick=handle(async()=>{
   controls();
-  if(!pending||moving||busy||stopping||$(op).disabled)return;
+  if(!pending||moving||busy||stopping)return;
   const {proposal_id,revision,plan}=pending;
   const decision={proposal_id,revision};
-  if(plan){
-    decision.plan_id=plan.id;
-    if(op==='approve'){
-      if(!planState()||!$('onSite').checked)return;
+  if(plan)decision.plan_id=plan.id;
+  if(op==='approve'){
+    const authorized=!plan||planState()&&$('onSite').checked;
+    // The selected frame may age out between the last paint and this click.
+    if(!approvalCameraReady(cameraState())){
+      missedApproval=pending;controls();return;
+    }
+    if(!authorized||$('approve').disabled)return;
+    if(plan){
       decision.on_site=true;
       if(plan.trajectory_digest)decision.trajectory_digest=plan.trajectory_digest;
     }
-  }
+  }else if($('reject').disabled)return;
   // Invalidate every read started before the decision, including its error path.
   const epoch=++actionEpoch,version=generation;
   statusEpoch++;
@@ -3641,9 +3699,10 @@ for(const op of ['approve','reject'])$(op).onclick=handle(async()=>{
       write('reasons','Supervise the task. STOP requests station braking.');
     }
   }
-  controls();
   try{
-    const r=await post(op,decision);
+    const response=post(op,decision);
+    controls();
+    const r=await response;
     if(epoch!==actionEpoch)return;
     dispatching=false;
     moving=activeRun(r)||r.moving===true;
@@ -3750,7 +3809,11 @@ async function poll(){
     const s=await api('status',undefined,3000);
     if(version!==generation||epoch!==actionEpoch||status!==statusEpoch)return;
     if(!live){hardwareStatus(s);return}
-    if((!s.connected&&!(s.review_connected&&!s.ok))||s.instance!==caps.instance){disconnect(!!s.connected);return}
+    // A responding idle owner can report connected=false solely for camera age.
+    // Never downgrade a transport failure, changed station or uncertain motion.
+    const idleStale=s.ok===false&&staleCameraId(s.readiness_reason)&&!s.moving&&!s.active&&
+      (!s.execution||s.execution==='idle')&&!moving&&!dispatching&&!stopping&&!critical&&!lost&&!activeRun(current);
+    if(s.instance!==caps.instance||!s.connected&&!(s.review_connected&&!s.ok)&&!idleStale){disconnect(!!s.connected);return}
     if(caps.commissioned)observeTask(s,current);
     feedback(s);
     if(previous===pending&&pending&&(s.revision!==pending.revision||s.pending_proposal_id!==pending.proposal_id)){

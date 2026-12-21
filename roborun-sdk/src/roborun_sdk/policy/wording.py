@@ -24,6 +24,7 @@ ROBORUN_CAUSES = (
     ('face_blur_unavailable', r'Face blur could not run|face detector model'),
     ('rules_failed', r'rules file failed'),
     ('no_depth_camera', r'Tasks need a depth camera'),
+    ('wrist_camera_unavailable', r'cannot read wrist-camera clips'),
 )
 _PATTERNS = tuple(re.compile(p, re.I) for _, p in ROBORUN_CAUSES)
 
@@ -48,6 +49,7 @@ _REWORD = (
     (r'face detector model', 'face-detector model'),
     (r'rules file failed', 'rules file has failed'),
     (r'Tasks need a depth camera', 'tasks require a depth camera'),
+    (r'cannot read wrist-camera clips', 'cannot process clips from the wrist camera'),
     (r'Manifest job limit', 'provider job limit'),
     (r'_', ' '),                                           # invalid_key, read_only_key, upstream_error, ...
 )

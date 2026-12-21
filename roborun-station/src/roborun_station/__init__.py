@@ -17,7 +17,7 @@ from .http import SimServer
 from .metal_owner import FakeMetalOwner, OwnerDead, OwnerError
 from .yam_station import FakeYamStation, StationError
 
-__version__ = "0.1.17"
+__version__ = "0.1.18"
 __all__ = ["SimClock", "RealClock", "Faults", "SimArm", "ArmSpec", "yam_left_spec", "yam_right_spec", "metal_right_spec",
            "metal_spec", "metal_shortfall_rad", "metal_extension", "METAL_SAG_SHORT_DEG", "METAL_J5_ARRIVAL_DEG",
            "METAL_JAW_ON_CUP",

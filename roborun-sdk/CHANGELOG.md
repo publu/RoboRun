@@ -11,6 +11,15 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.18
+
+- **Safety** Approval requires fresh evidence from the selected camera at
+  dispatch. Stale proposals remain available for review or rejection.
+- **Fixed** an idle camera warning being reported as loss of station contact.
+- **Improved** feedback on missed sends, active model choices, replay units
+  and rover coordinates.
+- **Fixed** the error message for unavailable wrist-camera clips.
+
 ## 0.1.17
 
 - **Fixed** camera and execution badges covering the image on desktop.

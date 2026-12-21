@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <meta name="referrer" content="no-referrer"><title>RoboRun · Workspace</title>
-<link rel="stylesheet" href="/ui/dashboard.css?v=0.1.17-c1727593">
-<script defer src="/ui/local-robot.js?v=0.1.17-65dfd4de"></script><script defer src="/ui/dashboard.js?v=0.1.17-36b662d4"></script>
+<link rel="stylesheet" href="/ui/dashboard.css?v=0.1.18-4ac91081">
+<script defer src="/ui/local-robot.js?v=0.1.18-65dfd4de"></script><script defer src="/ui/dashboard.js?v=0.1.18-43e8fd20"></script>
 </head>
 <body>
 <header class="topbar">
@@ -127,7 +127,7 @@
 
         <button id="anotherModel" class="text-button" hidden>Ask another model</button>
         </div>
-        <div id="provenance"></div><div id="decision" hidden><label class="share" id="confirmSite" hidden><input id="onSite" type="checkbox">I am on site. I checked the workspace, registration and emergency stop. I will supervise this exact plan.</label><button class="primary" id="approve">Approve</button> <button id="reject">Reject</button></div>
+        <div id="provenance"></div><div id="decision" hidden><div id="approvalNote" class="warn" role="status" hidden></div><label class="share" id="confirmSite" hidden><input id="onSite" type="checkbox">I am on site. I checked the workspace, registration and emergency stop. I will supervise this exact plan.</label><button class="primary" id="approve" aria-describedby="approvalNote">Approve</button> <button id="reject">Reject</button></div>
       </div>
       <div class="row" id="activityLinks"><button id="quickTrain" hidden>Export, train and evaluate</button><button id="quickTake" hidden>Correct</button><button id="quickReplay" hidden>Replay</button><button class="text-button" id="runOpen">Run details ↗</button></div>
     </section>
@@ -212,7 +212,7 @@
       <div class="segments" id="startKind" role="group" aria-label="Station to start"><button data-kind="arm">Simulated arm</button><button data-kind="rover">Simulated rover</button><button data-kind="robot">My robot</button></div>
       <ol class="start-steps">
         <li id="stepInstall"><span id="installLabel">Install · Python 3.12</span>
-          <div class="cmd"><code id="cmdInstall" data-sim="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.17/roborun_station-0.1.17-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.17/roborun_sdk-0.1.17-py3-none-any.whl' mujoco==3.17.0" data-robot="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.17/roborun_station-0.1.17-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.17/roborun_sdk-0.1.17-py3-none-any.whl"></code><button class="copy">Copy</button></div></li>
+          <div class="cmd"><code id="cmdInstall" data-sim="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.18/roborun_station-0.1.18-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.18/roborun_sdk-0.1.18-py3-none-any.whl' mujoco==3.17.0" data-robot="python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.18/roborun_station-0.1.18-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.18/roborun_sdk-0.1.18-py3-none-any.whl"></code><button class="copy">Copy</button></div></li>
         <li id="stepStart"><span id="startLabel">Start the station</span>
           <div class="cmd" id="startBox"><code id="cmdStart"></code><button class="copy">Copy</button></div></li>
       </ol>
