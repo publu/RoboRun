@@ -1,4 +1,4 @@
-:root{--ui:"0.1.16"}
+:root{--ui:"0.1.17"}
 :root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#f2f1ef;background:#1b1b1b;color-scheme:dark;font-size:14px;--muted:#a5a5a5;--line:#ffffff18;--green:#7bdd98;--amber:#e3b47c;--red:#f49898}
 *{box-sizing:border-box}
 body{margin:0;height:100dvh;overflow:hidden}
@@ -346,7 +346,7 @@ figcaption{margin-top:6px}
 #activity:has(#deadline[data-state=armed]:not([hidden])):not([data-blocked])::before,#operatorReview:has(#deadline[data-state=armed]:not([hidden]))::before{content:"";position:absolute;inset:0 0 auto;height:2px;color:var(--amber);background:linear-gradient(currentColor,currentColor) left/var(--time) 100% no-repeat,#ffffff16}
 #deadline[data-state=done]{color:var(--green)}
 #deadline[data-state=stopped]{color:#e6b2ac}
-#approve:disabled{background:#ffffff08;color:#bbb;border:1px solid var(--line)}
+#approve:disabled{background:transparent;color:#bbb;border:1px solid var(--line)}
 #activityLinks{margin-top:5px}
 #activity:has(#decision:not([hidden])) #activityLinks{display:none}
 #operatorReview:has(#answer:empty):has(#preview:empty):has(#binding[hidden]){display:none}
@@ -525,6 +525,8 @@ body:has(#config:not([hidden])) .stage:not(:has(.critical)) :is(.center-stack,.s
 #scores .mono{float:right}
 #scores{margin:12px 0 16px}
 #timeline{padding:0;accent-color:var(--preview);border-radius:8px}
+#metrics{font-variant-numeric:tabular-nums;text-wrap:balance}
+#metrics span{display:inline-block;max-width:100%}
 #timeline:focus-visible{outline-offset:6px}
 @media(min-width:1378px){
  #actions{left:var(--gutter)}
@@ -843,6 +845,9 @@ body:has(#config:not([hidden])) .stage:not(:has(.critical)) :is(.center-stack,.s
 #retryStatus{flex:1 1 150px;line-height:1.5}
 #retryStatus:empty{display:none}
 #retryAsk{min-height:34px}
+#retryAsk.primary{min-width:98px}
+/* Keep the manual action under the pointer as the frame age appears. */
+#activity:has(#retryRow:not([hidden]) #retryStatus:not(.armed):not(:empty)) #answer{min-block-size:2lh}
 #pose>.row:last-child{position:sticky;bottom:-10px;z-index:1;padding-block:0}
 #pose .joint-strip{align-items:center;font-size:11px;color:#c9c7cd;gap:6px;padding-block:2px}
 .joint-label{grid-column:1/-1}
@@ -937,6 +942,12 @@ select:not(#camera){appearance:none;padding-right:32px;background-image:linear-g
  #task .send-slot{grid-column:4;grid-row:2;width:56px}
  .topbar .station-pill{display:flex;white-space:nowrap;gap:5px;max-width:none;flex:1}
  .topbar .station-pill #connection,.topbar .station-pill .chevron{display:none}
+ .topbar #robot[data-feedback-stale]{
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;
+  row-gap:1px;line-height:14px;padding-inline:6px
+ }
+ #robot[data-feedback-stale] #stationDot{grid-row:1/3}
+ .topbar #robot[data-feedback-stale] #connection{display:block;grid-column:2}
  .topbar .top-button{min-width:44px;height:44px;padding:0;justify-content:center}
  .topbar .header-actions{gap:0}
  .topbar .station-sub{font-size:11px}
@@ -1091,11 +1102,27 @@ select:is(#tool,#primitive,#fastBackend){appearance:none;background-image:linear
  .bottom-bar{padding-right:calc(var(--rail) - var(--gutter));background:linear-gradient(transparent calc(100% - var(--footer)),#1b1b1b 0);pointer-events:none}
  .bottom-bar>*{pointer-events:auto}
  .stage .status-stack,.stage:has(#activity:not([hidden])) .status-stack{bottom:calc(7px + var(--grow))}
- .stage .wrist-views{top:52px;bottom:auto}
+ /* Keep the feed badge in the same gutter as its thumbnails, even in Fill. */
+ .view-label{
+  --inset:16px;left:var(--inset);display:block;width:max-content;
+  max-width:calc(var(--gutter) - var(--inset) - 6px);
+  white-space:normal;word-break:normal;text-wrap:balance;line-height:14px
+ }
+ #feedDot{margin-right:8px}
+ #cameraName{overflow-wrap:anywhere}
+ #feed-age{margin-left:10px}
+ .stage .wrist-views{top:max(52px,calc(24px + var(--label-h,0px)));bottom:auto}
  .stage:has(#activity:not([hidden]):not(.critical)) .center-stack{right:16px}
  #task{max-width:calc(100vw - 2 * var(--rail) - 8px + 24px)}
 }
-@media(min-width:1200px) and (max-width:1377px){body{--gutter:172px;--rail:352px}}
+@media(min-width:1200px) and (max-width:1377px){
+ body{--gutter:172px;--rail:352px}
+ .view-label{--inset:10px;top:10px;max-width:calc(var(--gutter) - 20px);padding-block:4px;line-height:13px}
+ .view-label:has(.feed-clock){width:100%}
+ .view-label .feed-divider{display:none}
+ .view-label .feed-clock{display:block;padding-left:16px}
+ .stage .wrist-views{top:max(52px,calc(18px + var(--label-h,0px)))}
+}
 @media(min-width:2200px){body{--rail:452px}}
 @media(min-width:701px) and (max-width:1199px){
  #image:not(.fill){width:min(calc(100% - 24px),78dvh * var(--ar,1.78));left:50%;translate:-50% 0;object-position:top;height:calc(100% - var(--tiles-h) - 80px - var(--critical-h))}
@@ -1293,6 +1320,9 @@ select:is(#tool,#primitive,#fastBackend){appearance:none;background-image:linear
 .catalog-action:not(.primary){color:#e6d4f9}
 #models button.primary{background:#f4f2ef;color:#242424;border-color:transparent}
 #models button.primary:hover{background:#dedad5}
+button.primary:disabled,#models button.primary:disabled,#evalCompare:disabled{
+ background:transparent;color:var(--muted);border:1px solid #ffffff30;opacity:1;transition:none
+}
 .state-tag{pointer-events:none;grid-column:2;grid-row:1;justify-self:end;display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#cecad2;white-space:nowrap}
 .state-tag .dot{height:6px;width:6px}
 .state-tag:has(.good){color:#a8eac0}

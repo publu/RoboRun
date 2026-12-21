@@ -1,5 +1,5 @@
 'use strict';
-const UI_VERSION="0.1.16";
+const UI_VERSION="0.1.17";
 function refreshAssets(){
   if(getComputedStyle(document.documentElement).getPropertyValue('--ui').trim().replace(/["']/g,'')===UI_VERSION)return false;
   const url=new URL(location.href),key='roborun.ui.'+UI_VERSION;
@@ -157,7 +157,10 @@ $('instruction').addEventListener('scroll',inputFade,{passive:true});
 $('instruction').oninput=()=>{describeDraft=null;editNumber++;cancelRetry();draft(true);resizeInput();controls()};
 window.visualViewport?.addEventListener('resize',resizeInput);
 window.addEventListener('resize',resizeInput);resizeInput();
-new ResizeObserver(([e])=>$('stage').style.setProperty('--label-w',e.target.offsetWidth+'px')).observe(document.querySelector('.view-label'));
+new ResizeObserver(([e])=>{
+  $('stage').style.setProperty('--label-w',e.target.offsetWidth+'px');
+  $('stage').style.setProperty('--label-h',e.target.offsetHeight+'px');
+}).observe(document.querySelector('.view-label'));
 let inputWidth=0;
 new ResizeObserver(([entry])=>{
   if(entry.contentRect.width!==inputWidth){inputWidth=entry.contentRect.width;resizeInput()}
@@ -545,6 +548,10 @@ function plannerStats(e){
   }
   return '';
 }
+function verifiedWithoutRequests(e){
+  return ['in_use','verified'].includes(entryState(e))&&!(e.requests??e.latency?.n)&&
+    (!plannerStats(e)||e.latency?.operation==='check');
+}
 function catalogLine(e){
   const state=entryState(e);
   if(e.category==='fast_check'){
@@ -574,7 +581,7 @@ function catalogLine(e){
   if(e.error_code==='endpoint_not_bound')return 'Bind the key variable to this endpoint on the station.';
   if(!plannerSpec(e))return e.category==='local'?'Start the local server and rescan.':'Set up a model on your server.';
   const count=e.requests??e.latency?.n;
-  if(['in_use','verified'].includes(state)&&!count&&(!plannerStats(e)||e.latency?.operation==='check')){
+  if(verifiedWithoutRequests(e)){
     const age=relativeTime(e.checked_at).toLowerCase();
     return 'Verified'+(e.checked_at?' '+age:'')+' · no requests yet';
   }
@@ -652,6 +659,10 @@ function rowFor(e,quick=false){
   return row;
 }
 function recommend(container){
+  // A search may hide the selected row without changing the active model.
+  if(container.querySelector('.catalog-row:is([data-state="in_use"],[data-state="active"])'))return;
+  if(container!==$('quickModels')&&categoryRows(section).some(e=>
+    e.active===true||e.state==='in_use'||['in_use','active'].includes(entryState(e))))return;
   for(const action of ['use','check','use_for_fast_check']){
     const next=container.querySelector('.catalog-action[data-action="'+action+'"]:enabled');
     if(next){next.classList.add('primary');return}
@@ -886,7 +897,10 @@ function openModelDetails(id,trigger,edit=false){
   box.replaceChildren(node('p',modelProvenance(e)));
   if(setup){
     const more=node('details');more.append(node('summary','Station details'),details);box.append(more);
-  }else box.append(node('p',catalogLine(e),'hint'),details);
+  }else{
+    if(!isPlanner(e)||!verifiedWithoutRequests(e))box.append(node('p',catalogLine(e),'hint'));
+    box.append(details);
+  }
   box.append(node('p',sentence,'hint'));
   if(e.reason&&typeof e.reason==='string')box.append(node('p',humanReason(e.reason),'hint'));
   if(e.endpoint&&allowedEndpoint(e.endpoint)&&!setup){
@@ -918,16 +932,17 @@ function openModelDetails(id,trigger,edit=false){
     }
   }
   if(isPlanner(e)){
-    const compare=node('button','Compare on a frame');
     const spec=plannerSpec(e);
-    compare.disabled=!spec||!checkedModels.has(modelKey(spec))||checkedModels.size<2||!compatibleCamera(e);
-    if(compare.disabled)compare.title='Check this model and one other model first.';
-    compare.onclick=()=>openCompare(null,spec);
-    if(!setup&&(!compare.disabled||entryState(e)==='in_use')){
-      compare.classList.add('primary');
-      if(compare.disabled)box.append(node('p','Check a second compatible model to compare on one frame.','hint'));
+    if(!setup&&spec&&['in_use','verified'].includes(entryState(e))&&checkedModels.has(modelKey(spec))){
+      const compare=node('button','Compare on a frame','primary');
+      compare.disabled=checkedModels.size<2||!compatibleCamera(e);
+      if(compare.disabled){
+        compare.title=compatibleCamera(e)?'Check a second compatible model to compare on one frame.':'Choose a camera supported by this model.';
+        box.append(node('p',compare.title,'hint'));
+      }
+      compare.onclick=()=>openCompare(null,spec);
+      actions.append(compare);
     }
-    actions.append(compare);
     const evals=node('button','Open in Evals ›','text-button');evals.onclick=()=>openModelEvals(e);actions.append(evals);
   }
   if(!setup&&!actions.querySelector('.primary'))recommend(actions);
@@ -1721,6 +1736,7 @@ function pill(id,state,ok){
     setDot('stationDot',tone);
     write('connection',state==='Connected'?'Live':state);
     $('connection').className=tone;
+    $('robot').toggleAttribute('data-feedback-stale',state==='Feedback stale');
     $('robot').setAttribute('aria-label','Station · '+$('profile').textContent+' · '+$('connection').textContent);
   }else{
     if(ok&&verified)write('modelName',modelDisplay(verified));
@@ -1793,23 +1809,25 @@ function controls(){
   const stale=!fresh||camera.stale;
   const state=lost?'Connection lost':live?(camera.stationStale?'Station: stale':stale?'Stale':'Live'):($('monitor').hidden?'Offline':'Read-only');
   const ageText=camera.stationStale?ageWithLimit(camera.stationAge):
-    camera.recovering?(2-freshFramesNeeded)+' of 2 fresh frames · limit '+limitLabel(browserLimit()):
+    camera.recovering?'confirming · limit '+limitLabel(browserLimit()):
     stale?ageWithLimit(camera.age,browserLimit()):ageLabel(camera.age);
   const retained=live&&!lost&&lastFrame>0&&elapsed<5000&&(failed||elapsed>=1000);
-  write('fresh',contact?state+' · Frame age '+ageText+' · Last contact '+ago((Date.now()-contact)/1000):'');
+  write('fresh',contact?state+' · '+(camera.recovering?'':'Frame age ')+ageText+' · Last contact '+ago((Date.now()-contact)/1000):'');
   show('image',fresh||retained);show('empty',!fresh&&!retained);
   $('image').classList.toggle('last-frame',!!retained);
   write('empty',lost?'Connection lost'+(lastFrame?' · Last frame '+ago(elapsed/1000):''):live?(failed?'Camera offline':'Waiting for a verified frame…'):$('monitor').hidden?'Connect a station to see its cameras':'Read-only · Open Diagnostics for status');
   setDot('feedDot',stale?'warn':'good');
   write('cameraName',$('camera').value);
-  write('feed-age',lost?'Connection lost':camera.stationStale?state+' · '+ageText:
-    retained?'Last frame · '+ageLabel(elapsed/1000)+' ago':failed?'Offline':lastFrame?state+' · '+ageText:'Waiting');
+  if(lost||critical)write('feed-age',lost?'Connection lost':'Stop not confirmed');
+  else if(camera.stationStale||stale&&!retained&&!failed&&lastFrame){
+    $('feed-age').replaceChildren(state,node('span',' · ','feed-divider'),node('span',ageText,'feed-clock'));
+  }else write('feed-age',retained?'Last frame · '+ageLabel(elapsed/1000)+' ago':failed?'Offline':lastFrame?state+' · '+ageText:'Waiting');
   const note=retained&&camera.stationStale&&!critical;
   show('frameNote',note);
   if(note)write('frameNote','Last frame · '+ageLabel(elapsed/1000)+' ago');
   if(retained)setDot('feedDot','warn');
   if(retry?.revision)$('retryAsk').disabled=$('send').disabled||waiting;
-  if(critical){write('feed-age',lost?'Connection lost':'Stop not confirmed');setDot('feedDot','warn')}
+  if(critical)setDot('feedDot','warn');
   const reviewing=pending;
   const prompt=live&&!sharing&&!critical&&!moving&&!stopping&&!reviewing;
   $('caption').disabled=!prompt||!!retry?.until;
@@ -2502,7 +2520,7 @@ function ageWithLimit(age,limit=cameraLimit()){
 function ageLabel(age){return age<.1?formatLatency(age*1000):(Math.floor(age*10)/10).toFixed(1)+' s'}
 function ago(age){return age<1?'just now':Math.floor(age)+' s ago'}
 function poseStatus(camera){
-  const age=(camera.now-poseTime)/1000;
+  const age=(camera.now-poseTime)/1000+(caps?.feedback_age_s??0);
   $('pose').toggleAttribute('data-lost',lost);
   $('poseViz').toggleAttribute('data-stale',age>1);
   show('noPose',lost);
@@ -2510,7 +2528,8 @@ function poseStatus(camera){
   show('lastKnown',lost);
   write('lastKnown','Last known · '+ago(age));
   const state=critical?'Stop not confirmed':lost?'Connection lost':camera.stationStale?'Station: stale':
-    waitingForFeedback()?'Waiting':age>1||camera.stale?'Stale':'Live';
+    !camera.stale&&(!caps?.ok||age>1||caps.readiness_reason==='feedback_stale')?'Feedback stale':
+    waitingForFeedback()?'Waiting':camera.stale?'Stale':'Live';
   write('poseState',state);
   if(live)pill('robot',state,state==='Live');
 }
@@ -2574,7 +2593,7 @@ function poseReadings(t,gate){
     const pos=t.tool_pos_m??t.tool_xyz_m??t.xyz_m??t.ee_pos_m;
     if(Array.isArray(pos))add('Tool XYZ',xyzText(pos));
     add('Gripper',t.gripper_rad!=null?degrees(t.gripper_rad):t.gripper_m!=null?+fixed(t.gripper_m*1000,1)+' mm':t.gripper);
-    if(t.base)add('Base','x '+fixed(t.base.x,2)+' m · y '+fixed(t.base.y,2)+' m · '+Math.round(t.base.yaw*180/Math.PI)+'°');
+    if(t.base)add('Base',basePosition(t.base));
     if(t.force_n?.pad_a!=null||t.force_n?.pad_b!=null){
       for(const [label,value] of padReadings(t.force_n))add(label,+fixed(value,2),' N');
     }else add('Force',t.force_n,' N');
@@ -2596,6 +2615,7 @@ function feedback(s){
   }
   poseTime=performance.now();
   caps.ready=s.ready;caps.readiness_reason=s.readiness_reason;
+  caps.feedback_age_s=Number.isFinite(s.feedback_age_s)?Math.max(0,s.feedback_age_s):0;
   caps.camera_stale_after_s=s.camera_stale_after_s??caps.camera_stale_after_s;
   caps.describe_allowed=s.describe_allowed??s.scene_allowed??caps.describe_allowed;
   caps.pose_revision=s.pose_revision??s.revision;
@@ -2697,14 +2717,35 @@ function padReadings(force){
   return Object.entries(force).filter(([,value])=>Number.isFinite(value))
     .map(([k,value])=>[k==='pad_a'?'Left pad':k==='pad_b'?'Right pad':titleCase(k),value]);
 }
+function basePosition(base,includeHeight=false){
+  const axes=includeHeight?['x','y','z']:['x','y'];
+  const coords=axes.filter(k=>Number.isFinite(base[k])).map(k=>k+' '+fixed(base[k]*100,1).replace('-','−')+' cm');
+  if(Number.isFinite(base.yaw))coords.push(degrees(base.yaw));
+  return coords.join(' · ')||'—';
+}
+function jointErrors(t){
+  // Replay samples omit joint metadata. The simulated arm's controller
+  // orders yaw first, then the reach, lift and two finger slides.
+  const errors=t.tracking_error;
+  const joints=t.joints?.left||t.joints||caps.telemetry?.joints?.left;
+  const arm=errors.length===5&&(caps.profile==='mujoco_arm'||t.simulated&&Number.isFinite(t.opening_m));
+  const values=errors.map((n,i)=>{
+    if(!Number.isFinite(n))return '—';
+    const unit=joints?.[i]?.unit??(arm?(i===0?'rad':'m'):null);
+    if(unit==='rad')return fixed(n*180/Math.PI,2).replace('-','−')+'°';
+    if(unit==='m')return fixed(n*1000,2).replace('-','−')+' mm';
+    return '—';
+  });
+  return values.every(v=>v==='—')?'Unavailable':values.join(' / ');
+}
 function telemetry(t){
   const lines=[];
   if(caps.sensors.includes('tactile')&&t.force_n)
     lines.push(...padReadings(t.force_n).map(([k,v])=>k+' '+(+fixed(v,2))+' N'));
   if(caps.sensors.includes('odometry')&&t.base)
-    lines.push('Odometry '+Object.entries(t.base).map(([k,v])=>k+' '+(k==='yaw'?degrees(v):fixed(v,3)+' m')).join('  '));
-  if(caps.sensors.includes('joint_tracking')&&t.tracking_error)
-    lines.push('Joint error '+t.tracking_error.map(v=>fixed(v,3)).join(' / '));
+    lines.push('Odometry '+basePosition(t.base,true));
+  if(caps.sensors.includes('joint_tracking')&&Array.isArray(t.tracking_error))
+    lines.push('Joint error '+jointErrors(t));
   return lines.join('  ·  ');
 }
 function release(){
@@ -3229,18 +3270,33 @@ function validationText(value){
 function validationDetail(value){
   return typeof value==='string'&&value.trim()&&value.length<=500?value.trim():'Did not match the tool schema.';
 }
-let retryTimer;
-function cancelRetry(){
+let retryTimer,retryPaint,retryPress;
+function clearRetryRefresh(){
   clearTimeout(retryTimer);
+  cancelAnimationFrame(retryPaint);
+}
+function cancelRetry(){
+  retryPress=null;
+  clearRetryRefresh();
   if(!retry)return;
   if(!retry.revision)show('activity',false);
   retry=null;show('askQuestion',false);show('retryRow',false);$('retryAsk').removeAttribute('aria-label');$('retryAsk').classList.add('primary');
   $('retryStatus').classList.remove('armed');
   if(live&&!critical&&!lost)pill('robot',waitingForFeedback()?'Waiting':'Connected',!waitingForFeedback());
 }
-function heldDetail(job,subject=cameraState(job.named)){
-  const age=job.cameraIssue?'Station frame age '+ageWithLimit(subject.stationAge)+'. ':'';
-  return age+'Your request is kept.'+(job.noImage?' No image was sent.':'');
+function heldDetail(job,camera=cameraState(job.camera),subject=job.named===camera.id?camera:cameraState(job.named,camera.now)){
+  const limit=browserLimit(),stationLimit=cameraLimit();
+  let reason='';
+  if(subject.stationAge!=null&&subject.stationAge>=(stationLimit??limit)){
+    reason='Station frame age '+ageWithLimit(subject.stationAge,stationLimit)+'. ';
+  }else if(camera.elapsed!=null&&camera.elapsed>=limit){
+    reason='Browser frame age '+ageWithLimit(camera.elapsed,limit)+'. ';
+  }else if(subject.stationStale){
+    reason='The station reports stale camera feedback. ';
+  }else if(camera.recovering){
+    reason='Confirming fresh frames. ';
+  }
+  return reason+'Your request is kept.'+(job.noImage?' No image was sent.':'');
 }
 function cameraReady(job,primary=cameraState(job.camera),subject=job.named===primary.id?primary:cameraState(job.named,primary.now)){
   const c=caps.cameras.find(c=>c.id===job.named);
@@ -3265,35 +3321,43 @@ function offerRetry(code,error,request){
   write('readinessDetail',job.title);
   write('answer',heldDetail(job));
   if(request.retried){
-    job.expired=true;write('retryAsk','Waiting…');show('cameraHelp',true);
-    write('cameraHelp','Camera health');
+    job.expired=true;write('retryAsk','Waiting…');retryHelp(job);
   }else armRetry(job);
+}
+function retryHelp(job){
+  // Keep the drop count beside its link so the live clock can change without
+  // pushing the manual action away from a pressed pointer.
+  const repeated=job.cameraIssue&&drops>1;
+  show('cameraHelp',repeated||job.expired);
+  write('cameraHelp',repeated?'Camera health · '+drops+' drops':job.expiredByTime?'Open Diagnostics':'Camera health');
 }
 function armRetry(job){
   job.until=performance.now()+30000;job.since=0;job.expired=job.expiredByTime=job.recovered=false;
-  const name=titleCase(job.named);
+  job.missedCamera='';job.hadOffer=false;
   write('retryStatus',retryMessage(job));
   $('retryStatus').classList.add('armed');$('retryAsk').disabled=false;write('retryAsk','Cancel');
   $('retryAsk').setAttribute('aria-label','Cancel retry');$('retryAsk').classList.remove('primary');
-  show('cameraHelp',job.cameraIssue&&drops>=2);write('cameraHelp','Camera health');
-  if(job.cameraIssue&&drops>=2)write('answer',name+' camera dropped '+drops+' times. '+heldDetail(job));
+  retryHelp(job);
 }
 $('cameraHelp').onclick=()=>{
   openDialog('telemetry');$('cameraHealth').scrollIntoView({block:'center'});
 };
 // While feedback is missing, ambiguity must never turn a command into image sharing.
 function visualQuestion(text){
-  // Reject separators and lookalikes before trimming. Only these six complete
-  // sentence shapes may share an image without the explicit question button.
+  // Reject separators and lookalikes before trimming. Each template must
+  // account for the whole prompt before it can be sent as a visual question.
   if(!text||text.length>220||text!==text.normalize('NFKC')||/[^a-zA-Z ?.!'’-]/.test(text))return false;
   const sentence=text.trim().toLowerCase().replace(/ +/g,' ').replace('’',"'")
-    .replace(/^(?:please|can you|could you) /,'').replace(/[?.!]$/,'');
+    .replace(/^(?:please |(?:can|could) you (?!see ))/,'').replace(/[?.!]$/,'');
   if(caps?.tools?.some(t=>t.name&&(' '+sentence+' ').includes(' '+t.name.toLowerCase().replaceAll('_',' ')+' ')))return false;
   return [
     /^what(?: (?:is|are|was|were)| ?'s) (?:visible )?(?:on|in|at|around|near|under|above|behind|in front of) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground|counter|shelf|tray|bin|mat|pad)(?: (?:right now|here|there|today))?$/,
     /^what (?:do you see|can you see|is visible|are we looking at)(?: (?:here|there|now|right now|(?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground)))?$/,
     /^(?:describe|summarize|list|identify|count) the (?:visible )?(?:scene|table|tabletop|desk|bench|workspace|frame|view|image|camera view|objects|items|blocks|cups|things)(?: (?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view))?(?: (?:right now|here|there|please))?$/,
     /^(?:is|are) there (?:a |an |any |the )?(?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large|empty|full) )?(?:block|blocks|cube|cubes|cup|cups|mug|mugs|bottle|bottles|bowl|bowls|box|boxes|tool|tools|arm|arms|gripper|grippers|object|objects|item|items|cable|cables|person|people|hand|hands) (?:on|in|at|near|by|under) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground)(?: (?:right now|here|there))?$/,
+    /^can you see (?:a |an |the )?(?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large|empty|full) )?(?:block|blocks|cube|cubes|cup|cups|mug|mugs|bottle|bottles|bowl|bowls|box|boxes|tool|tools|arm|arms|gripper|grippers|object|objects|item|items|cable|cables|person|people|hand|hands)(?: (?:right now|here|there|on the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground)))?$/,
+    /^what color (?:is|are) the (?:(?:small|large|left|right|front|back|top|nearest|closest) )?(?:block|blocks|cube|cubes|cup|cups|mug|mugs|bottle|bottles|bowl|bowls|box|boxes|tool|tools|object|objects|item|items)(?: (?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground))?$/,
+    /^(?:is|are) the (?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large|empty|full) )?(?:block|blocks|cube|cubes|cup|cups|mug|mugs|bottle|bottles|bowl|bowls|box|boxes|tool|tools|arm|arms|gripper|grippers|object|objects|item|items|cable|cables) visible(?: (?:here|there|now|right now|(?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground)))?$/,
     /^where (?:is|are) the (?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large) )?(?:block|blocks|cube|cubes|cup|cups|mug|mugs|bottle|bottles|bowl|bowls|box|boxes|tool|tools|arm|arms|gripper|grippers|object|objects|item|items)(?: (?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground))?$/,
     /^how many (?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large) )?(?:blocks|cubes|cups|mugs|bottles|bowls|boxes|tools|arms|grippers|objects|items) (?:are|do you see)(?: (?:on|in|visible on|visible in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground))?$/
   ].some(template=>template.test(sentence));
@@ -3342,21 +3406,41 @@ function retryValid(job){
     job.version===generation&&job.epoch===actionEpoch&&job.camera===$('camera').value&&
     job.edit===editNumber&&job.instruction===$('instruction').value;
 }
+// Keep the action the operator pressed if freshness changes before release.
+// In particular, a late Send now must never rearm an expired draft.
+function rememberRetryPress(){
+  retryPress=retry&&{job:retry,armed:!!retry.until,sendNow:retry.recovered};
+}
+$('retryAsk').onpointerdown=rememberRetryPress;
+$('retryAsk').onpointercancel=$('retryAsk').onblur=()=>{retryPress=null};
+$('retryAsk').onkeydown=event=>{
+  if(!event.repeat&&(event.key==='Enter'||event.key===' '))rememberRetryPress();
+};
 $('retryAsk').onclick=()=>{
-  const clicked=retry;
-  if(!clicked)return;
-  const armed=!!clicked.until,sendNow=clicked.recovered;
+  const clicked=retry,press=retryPress;
+  retryPress=null;
+  if(!clicked||press&&clicked!==press.job)return;
+  const armed=press?.armed??!!clicked.until,sendNow=press?.sendNow??clicked.recovered;
   controls();
-  if(clicked!==retry||$('retryAsk').disabled)return;
+  if(clicked!==retry)return;
   // A Cancel click at the exact expiry boundary must never turn into Send now.
   if(armed){cancelRetry();controls();return}
   if(retry.expired&&retryValid(retry)){
-    if(sendNow!==retry.recovered)return;
-    if(retry.recovered&&!busy&&!waitingForFeedback()&&!$('send').disabled){
-      const job=retry;cancelRetry();return ask(job.instruction,job.mode,true);
+    if(sendNow){
+      const camera=cameraState(clicked.camera);
+      if(!cameraReady(clicked,camera)){
+        clicked.missedCamera=camera.stale?camera.id:clicked.named;
+        controls();return;
+      }
+      if(retry.recovered&&!busy&&!waitingForFeedback()&&!$('retryAsk').disabled&&!$('send').disabled){
+        cancelRetry();return ask(clicked.instruction,clicked.mode,true);
+      }
+      return;
     }
-    armRetry(retry);controls();return;
+    if(!retry.recovered&&!$('retryAsk').disabled){armRetry(retry);controls()}
+    return;
   }
+  if($('retryAsk').disabled)return;
   if(retry.until||!retryValid(retry)){cancelRetry();controls();return}
   if(retry.revision){
     if(!busy&&!waitingForFeedback()&&!$('send').disabled)ask(retry.instruction,retry.mode);
@@ -3364,35 +3448,63 @@ $('retryAsk').onclick=()=>{
   }
   armRetry(retry);controls();
 };
+// A paint can land just ahead of a due timer. Watch only the last two or
+// three paints of a manual offer. Neither clock can submit the draft.
+function expireOffer(job,deadline){
+  if(job!==retry||job.until||!job.recovered)return;
+  const left=deadline-performance.now();
+  if(left>40){
+    retryTimer=setTimeout(()=>expireOffer(job,deadline),left-36);
+    return;
+  }
+  const repaint=()=>{if(job===retry&&!job.until)controls()};
+  const beforePaint=()=>{
+    if(performance.now()>=deadline)repaint();
+    else retryPaint=requestAnimationFrame(beforePaint);
+  };
+  retryPaint=requestAnimationFrame(beforePaint);
+  retryTimer=setTimeout(repaint,Math.max(0,Math.ceil(left)));
+}
 // This is the only renderer for readiness retries. Use the same snapshot as
 // the camera and station labels, including on the exact frame of expiry.
 function refreshRetry(camera){
   const job=retry;
   if(!job||job.revision)return;
-  clearTimeout(retryTimer);
+  clearRetryRefresh();
   if(!retryValid(job)){cancelRetry();return}
   const now=camera.now;
   const subject=job.named===camera.id?camera:cameraState(job.named,now);
   const allowed=job.mode!=='describe'||caps.describe_allowed!==false&&caps.scene_allowed!==false;
+  const proofReady=cameraReady(job,camera,subject);
+  if(proofReady)job.missedCamera='';
   const recovered=allowed&&!document.hidden&&!busy&&!pending&&caps.ok&&caps.ready!==false&&
-    poseTime>job.failedAt&&now-poseTime<=2000&&cameraReady(job,camera,subject);
+    poseTime>job.failedAt&&now-poseTime<=2000&&proofReady;
   job.recovered=recovered;
   if(job.until&&now>=job.until){
     job.until=0;job.expired=job.expiredByTime=true;
     $('retryStatus').classList.remove('armed');
     $('retryAsk').removeAttribute('aria-label');$('retryAsk').classList.add('primary');
-    show('cameraHelp',true);write('cameraHelp','Open Diagnostics');
+    retryHelp(job);
   }
   const name=titleCase(job.named);
   const title=recovered?(job.cameraIssue?name+' camera is live again':'Robot feedback restored'):
     job.expiredByTime?'Stopped waiting for '+(job.cameraIssue?name:'robot feedback'):job.title;
   if($('activityTitle').textContent!==title){write('activityTitle',title);$('activityTitle').title=title}
-  const detail=(job.cameraIssue&&drops>1?name+' camera dropped '+drops+' times. ':'')+heldDetail(job,subject);
+  const detail=heldDetail(job,camera,subject);
   if($('answer').textContent!==detail)write('answer',detail);
   if(!job.until){
     const checking=!camera.stale&&!recovered;
-    const next=recovered?'Ready to send':checking?'Waiting for station feedback':
-      job.expiredByTime?'Still not live after 30 s':'Waiting for a fresh frame';
+    if(recovered){
+      job.hadOffer=true;
+      // Repaint at the current proof's deadline, even if the next JPEG or
+      // status response is late. This timer only refreshes the manual offer.
+      const age=subject.stationAge==null?Math.max(camera.elapsed,subject.elapsed):camera.elapsed;
+      const due=now+(browserLimit()-age)*1000;
+      expireOffer(job,Math.min(due,poseTime+2000));
+    }
+    const next=recovered?'Ready to send':job.missedCamera?titleCase(job.missedCamera)+' just went stale — waiting for a fresh frame.':
+      checking?'Waiting for station feedback':
+      job.expiredByTime&&!job.hadOffer?'Still not live after 30 s':'Waiting for a fresh frame';
     if($('retryStatus').textContent!==next)write('retryStatus',next);
     $('retryAsk').disabled=checking;
     const action=recovered?'Send now':checking?'Waiting…':'Try again';
@@ -3818,8 +3930,11 @@ operation('replay',({rows})=>{
     const offset=(row.capture_monotonic_ns-rows[0].capture_monotonic_ns)/1e9;
     const timing=row.label?[titleCase(row.label),Number.isFinite(offset)?'+'+formatLatency(offset*1000):'']:
       [Number.isFinite(elapsed)?formatLatency(elapsed*1000):'',telemetry(row)];
-    write('metrics',rows.length===1?['Recorded frame',selectedRun?.camera?titleCase(selectedRun.camera):''].filter(Boolean).join(' · '):
-      ['Frame '+(1+Number(slider.value))+' of '+rows.length,...timing].filter(Boolean).join(' · '));
+    const summary=rows.length===1?['Recorded frame',selectedRun?.camera?titleCase(selectedRun.camera):''].filter(Boolean).join(' · '):
+      ['Frame '+(1+Number(slider.value))+' of '+rows.length,...timing].filter(Boolean).join(' · ');
+    // Wrap between readings, keeping each number with its unit on narrow screens.
+    $('metrics').replaceChildren(...summary.split(/(?<= [·/]) /).flatMap((part,i)=>
+      i?[' ',node('span',part)]:[node('span',part)]));
   };
   show('frames',false);show('player',true);write('replay','Show captures');slider.oninput();
   if(!slider.hidden)slider.focus({preventScroll:true});

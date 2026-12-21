@@ -11,6 +11,15 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.17
+
+- **Fixed** camera and execution badges covering the image on desktop.
+- **Changed** the waiting card to identify which feedback is stale. An expired
+  draft stays visible, and sending it requires fresh evidence at click time.
+- **Improved** recognition of direct visual questions during a feedback gap.
+  Mixed questions and motion commands remain on hold.
+- **Clarified** the active model, endpoint setup, replay units and rover coordinates.
+
 ## 0.1.16
 
 - **Changed** the model catalog to show correction names from Evals and identify
