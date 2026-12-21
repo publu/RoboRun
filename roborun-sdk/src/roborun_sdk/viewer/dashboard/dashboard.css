@@ -81,3 +81,11 @@ pre,code{overflow-wrap:anywhere}
 #geometry>div{color:#e6e6df}
 #geometry .warn,#correctionSource{font-weight:650;color:#ffbf72}
 #diagnosis{margin-top:10px}
+
+#binding,#operator{padding:1rem;margin-block:1rem;border:1px solid #927040;border-radius:12px;background:#261f17}
+#binding p,#tracking,#stationState{white-space:pre-wrap;overflow-wrap:anywhere}
+#deadline{color:#ffda8e}
+#badge{white-space:normal;max-width:100%}
+#inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.5rem}
+#inputs input{width:100%}
+#gate.ready{border-color:#4cbfa8;background:#122824;color:#8cf5d7}

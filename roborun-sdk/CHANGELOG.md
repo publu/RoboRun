@@ -11,6 +11,10 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -200,6 +204,10 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   nothing until the link was set up again by hand. The mode each link last ran in is kept in
   `<Roborun home>/can-links.json`; a link never seen before still comes up classic, as before.
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -208,6 +216,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 
 - OpenArm 1.0 (Enactic): the `openarm_v1` catalog arm and its model. Damiao arms follow the CAN link's mode, so motors
   set up for CAN FD answer.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 
@@ -219,6 +231,10 @@ T701 review displays both table references and live transport. Proposals bind bo
   one line.
 - Docs: the `no_depth_camera` error code (tasks need a depth camera; a webcam only shows and records).
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -227,6 +243,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 
 - `--profile yam` keeps two arms only on a robot that an older SDK set up as two YAMs. Otherwise it is one arm, as the
   docs say.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 
@@ -243,6 +263,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 - Guided setup asks fewer questions. A Stop holds a freely moving jaw where it is measured.
 - Datasets: columns a robot never reports are not written, and refused episodes are counted in `roborun status` and
   `/v1/status`.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 
@@ -261,6 +285,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 - The robot's LeRobot v2.1 dataset: each task or humanoid move is an episode, stored in `~/roborun/datasets/<robot>/`
   (uninstall keeps it).
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -268,6 +296,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 ## 0.1.20261120085438 (build 20261120-085438-217073e79b)
 
 - The robot's dataset can be synced to the account, listed by episode, downloaded and deleted by its owner.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 
@@ -277,6 +309,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 
 - Humanoid room simulation: the body starts 2.6 m from the table, so a first "drive forward 1 meter" completes.
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -284,6 +320,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 ## 0.1.20261120084821 (build 20261120-084821-fb38181ecf)
 
 - Humanoid moves say why the obstacle guard could not see, and how to reach something out of view.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 
@@ -295,6 +335,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 - Setup stops a running Roborun through its station, as `roborun down` does. It keeps a camera you wrote yourself.
 - Both arms set to one CAN or serial adapter is reported as a settings mistake before either arm is opened.
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -304,6 +348,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 - Humanoids get an obstacle guard: head depth stops a walk before it reaches something.
 - Docs: `object_not_measured` and `task_failed`. A failed task always carries `error_info`.
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -312,6 +360,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 
 - The humanoid move record says what the body measured it did.
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -319,6 +371,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 ## 0.1.20261120075544 (build 20261120-075544-504cc56d0e)
 
 - Humanoid moves land where they should, and the move record says what they did.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 
@@ -334,6 +390,10 @@ T701 review displays both table references and live transport. Proposals bind bo
   `roborun motor`.
 - The humanoid local API serves the body's 3-D display model (`GET /v1/body/model`).
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -342,6 +402,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 
 - Humanoid local API: `GET /v1/body` reports `arms_offered`.
 
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
+
 ## 0.1.3
 
 T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
@@ -349,6 +413,10 @@ T701 review displays both table references and live transport. Proposals bind bo
 ## 0.1.20261119231551 (build 20261119-231551-06dca45424)
 
 - Setup does not stop when no camera is plugged in. It says so in one line and carries on.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 
@@ -362,6 +430,10 @@ T701 review displays both table references and live transport. Proposals bind bo
   this release on. The next release after 0.1.20261121012822 brings `Robot.clip()` back as a stub
   that raises a clear `RobotError` (code `removed`). For what the cameras saw during a task, use
   `Robot.recording(task_id)`.
+
+## 0.1.4
+
+Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.
 
 ## 0.1.3
 

@@ -21,10 +21,14 @@ def dashboard_handler(world, port, runs_dir, assets=None):
     from roborun_sdk.dashboard_agent import Agent, ParameterBoundsError
     simulated = getattr(world, "flags", {}).get("simulated", True)
 
+    commissioned = getattr(world, "commissioned", False)
+
     def allowed(headers):
         origin = headers.get("Origin", "")
         if len(headers.get_all("Origin") or []) != 1:
             return False
+        if commissioned:
+            return origin == f"http://127.0.0.1:{port}"
         if origin == "https://app.roborun.app":
             return True
         if not simulated:
@@ -72,7 +76,7 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                         value,
                         simulated=simulated,
                         physical_accuracy_eligible=False,
-                        measurement_source="simulated" if simulated else "physical",
+                        measurement_source=getattr(world, "source", "simulated" if simulated else "physical"),
                     ),
                     allow_nan=False,
                 ).encode()
@@ -85,6 +89,8 @@ def dashboard_handler(world, port, runs_dir, assets=None):
             origin = self.headers.get("Origin")
             if self.command == "GET" and assets and not self.path.startswith("/v1/"):
                 return assets.do_GET(self)
+            if commissioned and not world.local_client(self, port):
+                return self.respond(403, dict(error="Local operator session required"))
             if allowed(self.headers) or (not origin and self.command == "GET"
                                          and self.headers.get("Sec-Fetch-Site") == "same-origin"):
                 from copy import deepcopy

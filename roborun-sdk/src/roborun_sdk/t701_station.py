@@ -15,6 +15,7 @@ from .t701_diagnostics import diagnose, RECOVERY
 from .dashboard_agent import schema, validate
 
 WORKSPACE = ((-.05, .62), (-.55, .55), (-.05, .85))
+REVIEW_ONLY = "Review only. Motion requires commissioned controls and on-site approval."
 STOP = "Local review aborted. No motor stop sent or confirmed. Use the physical emergency stop for hardware."
 
 
@@ -64,7 +65,7 @@ def gate(status, cameras):
         blockers.append("Table calibration unverified")
     if status.get("moving") or any((status.get("holding") or {}).values()):
         blockers.append("Controller active")
-    blockers.append("Review only. Motion requires commissioned controls and on-site approval.")
+    blockers.append(REVIEW_ONLY)
     return dict(motion_enabled=False, on_site_approval_required=True, interlocks=blockers,
                 transport=transport, joint_diagnostics=diagnostics, cameras=cameras, recovery=RECOVERY)
 
@@ -140,6 +141,8 @@ class Station:
         return dict(qpos=[self.status["instance"], self.status["moving"], pose,
                           self.motion_gate["interlocks"], self.status.get("stop_epoch")])
 
+    read_station = staticmethod(read_station)
+
     def get(self, path):
         if path == "/v1/stop/status":
             return dict(confirmed=False, local_only=True, message=STOP)
@@ -150,11 +153,11 @@ class Station:
             return dict(cameras=[dict(id=k, **v) for k, v in self.camera_info.items()])
         if path != "/v1/status":
             raise ValueError
-        s = read_station("status")
+        s = self.read_station("status")
         if s.get("profile") != self.profile or s.get("simulated") is not False:
             raise RuntimeError
-        if not self.camera_info or self.status.get("instance") != s.get("instance"):
-            cards = {c["id"]: c for c in read_station("cameras")["cameras"]}
+        if not self.camera_info or not hasattr(self, "status") or self.status.get("instance") != s.get("instance"):
+            cards = {c["id"]: c for c in self.read_station("cameras")["cameras"]}
             self.camera_info = {
                 n: dict(label=cards[n]["label"], optics=cards[n]["optics"]["delivered"],
                         calibration=cards[n].get("calibration") or "unverified",

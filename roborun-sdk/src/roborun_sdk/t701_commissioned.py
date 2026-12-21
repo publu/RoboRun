@@ -1,0 +1,392 @@
+"""Explicit local operator surface. No remote, viewer, discovery or fallback writes."""
+import json
+import os
+import re
+import socket
+import struct
+import threading
+import time
+import uuid
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
+
+from .client import Robot, RobotError
+from .dashboard_agent import save, schema
+from .t701_station import Station, REVIEW_ONLY, WORKSPACE
+
+ID = r"[0-9a-f]{32}"
+SIDES = ("left", "right")
+EMERGENCY = "STOP unconfirmed. Use the physical emergency stop immediately."
+
+
+def operator_port(url):
+    match = re.fullmatch(r"http://127[.]0[.]0[.]1:([1-9][0-9]{3,4})", url)
+    if not match or not 1024 <= int(match[1]) <= 65535 or int(match[1]) in (8120, 8135):
+        raise ValueError("Use the dedicated local operator API port, never 8120 or the viewer.")
+    return int(match[1])
+
+
+def local_socket(port, remote=0):
+    """Verify Linux loopback ownership without trusting browser-supplied headers."""
+    with open("/proc/net/tcp") as table:
+        for line in table:
+            fields = line.split()
+            if (fields[1] == f"0100007F:{port:04X}" and fields[3] == ("01" if remote else "0A")
+                    and (not remote or fields[2] == f"0100007F:{remote:04X}")
+                    and int(fields[7]) == os.getuid()):
+                return fields[9]
+    raise PermissionError("Local operator identity unavailable")
+
+
+class Transport:
+    def __init__(self, url):
+        self.port = operator_port(url)
+        self.robot = Robot(url, timeout=1)
+        self.pid = None
+        self.call("status")
+
+    def lease(self):
+        try:
+            with self.robot._lease_lock:
+                value = self.robot._session()
+                peer = self.robot._lease[0]
+                pid, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                if uid != os.getuid() or pid <= 0 or self.pid not in (None, pid):
+                    raise PermissionError
+                self.pid = pid
+                return value
+        except (OSError, RobotError) as exc:
+            raise RuntimeError("Start the same-user local station session first.") from exc
+
+    def call(self, route, body=None):
+        read = r"(status|cameras|tactile|rollouts/" + ID + r"(/diff)?)"
+        write = rf"(plans|plans/{ID}/(execute|cancel)|tasks/{ID}/heartbeat|stop)"
+        if not re.fullmatch(read if body is None else write, route):
+            raise ValueError
+        conn = HTTPConnection("127.0.0.1", self.port, timeout=1.8 if route == "stop" else 1)
+        try:
+            headers = {"Content-Type": "application/json"}
+            if route != "stop":
+                headers["X-RoboRun-Session"] = self.lease()
+            conn.connect()
+            # Never forward an SDK lease to a different local service.
+            inode = local_socket(self.port)
+            if not any(os.path.realpath(fd).endswith(f"/socket:[{inode}]")
+                       for fd in Path(f"/proc/{self.pid}/fd").iterdir()):
+                raise PermissionError("Operator port must belong to the session issuer")
+            conn.request("GET" if body is None else "POST", "/v1/" + route,
+                         None if body is None else json.dumps(body, allow_nan=False), headers)
+            response = conn.getresponse()
+            if response.status not in (200, 202):
+                raise RuntimeError("Station declined the operation")
+            value = json.loads(response.read(4_000_000))
+            if route == "status" and value.get("operator_api") != 1:
+                raise ValueError("Dedicated commissioned listener required")
+            return value
+        except HTTPException as exc:
+            raise RuntimeError("Station response unavailable") from exc
+        finally:
+            conn.close()
+
+
+def snapshot(s):
+    return dict(instance=s["instance"], stop_epoch=s["stop_epoch"], at=s["feedback_at"],
+                arms={side: {key: s["arms"][side][key] for key in (
+                    "joints_rad", "tool_pos_m", "gripper_rad", "low_z_mm", "table_z_mm")}
+                      for side in SIDES})
+
+
+def delta(before, after):
+    changes = {}
+    for side in SIDES:
+        a, b = before["arms"][side], after["arms"][side]
+        row = {k: [round(y-x, 6) for x, y in zip(a[k], b[k])]
+               for k in ("tool_pos_m", "joints_rad")}
+        row["gripper_rad"] = round(b["gripper_rad"]-a["gripper_rad"], 6)
+        changes[side] = row
+    return changes
+
+
+def guards(s):
+    reasons = list(s["operator_guards"])
+    if (s["ready"] is not True or s["motion_enabled"] is not False or s.get("task")
+            or not s["instance"] or type(s["stop_epoch"]) is not int
+            or s["measurement_source"] not in ("physical_measured", "fixture")
+            or not 0 <= time.monotonic()-s["feedback_at"] <= .11):
+        reasons.append("Require fresh idle station feedback")
+    if (s.get("tactile") or {}).get("status") != "fresh":
+        reasons.append("Tactile feedback unavailable")
+    for side in SIDES:
+        a = s["arms"][side]
+        if (len(a.get("joints_rad", [])) != 7 or len(a.get("tool_pos_m", [])) != 3
+                or not 0 <= a["gripper_rad"] <= 2.1 or a["can"].get("tx_errors") != 0
+                or a["can"].get("rx_errors") != 0 or any(
+                    m.get("id") != i or not abs(m["rad_s"]) < .035
+                    or not 0 <= time.monotonic()-m["seen_at"] <= .11
+                    for i, m in enumerate(a["motors"], 1))):
+            reasons.append(side + " feedback incomplete or not stationary")
+    return reasons
+
+
+def bound(plan, run, now):
+    pose = run["before"]
+    return (plan["executable"] is True and not plan["guard_reasons"]
+            and plan["instance"] == pose["instance"] and plan["stop_epoch"] == pose["stop_epoch"]
+            and plan["created_at"] <= now < plan["expires_at"] <= plan["created_at"] + 25
+            and all(plan["observation"]["arms"][side] == pose["arms"][side]["joints_rad"]
+                    for side in SIDES))
+
+
+class Operator(Station):
+    commissioned = True
+
+    def __init__(self, url, camera_socket):
+        super().__init__(camera_socket)
+        self.transport = Transport(url)
+        self.read_station = self.transport.call
+        self.source = self.read_station("status")["measurement_source"]
+        self.flags = dict(self.flags, commissioned=True, measurement_source=self.source)
+        self.last_stop = dict(confirmed=False)
+        self.active = None
+        self.dispatch = threading.Lock()
+        self.attended = 0
+        self.get("/v1/status")
+
+    @staticmethod
+    def local_client(handler, port):
+        try:
+            local_socket(handler.client_address[1], port)
+        except OSError:
+            return False
+        return (handler.headers.get("Host") == f"127.0.0.1:{port}"
+                and (handler.command == "GET" or
+                     (handler.headers.get_all("Origin") == [f"http://127.0.0.1:{port}"]
+                      and handler.headers.get("Sec-Fetch-Site") == "same-origin")))
+
+    def get(self, path):
+        if path == "/v1/stop/status":
+            return self.last_stop
+        result = super().get(path)
+        if path == "/v1/status":
+            s = self.status
+            if s["measurement_source"] != self.source:
+                raise RuntimeError
+            gate = self.motion_gate
+            # Remove only the explicit review-mode prohibition. Keep every other gate.
+            gate["interlocks"].remove(REVIEW_ONLY)
+            gate["interlocks"].extend(guards(s))
+            gate.update(motion_enabled=s["motion_enabled"], tactile=(s.get("tactile") or {}).get("status"),
+                        calibrated=s["calibrated"], commissioned=True)
+            result.update(stop_epoch=s["stop_epoch"], moving=s["moving"] or bool(self.active),
+                          ready=result["ready"] and not self.active)
+        return result
+
+    def manual(self, body):
+        agent = self.review_agent
+        camera = body["camera"]
+        if camera not in self.names or not self.get("/v1/status")["ready"]:
+            raise ValueError
+        agent.invalidate()
+        run = dict(id=uuid.uuid4().hex, created=time.time(), profile=self.profile, camera=camera,
+                   tools=schema(self), proposal_id=uuid.uuid4().hex, revision=agent.revision(),
+                   state="proposed", outcome="unknown", frames={}, **self.flags)
+        if set(body) == {"camera", "rollout_id"} and re.fullmatch(ID, body["rollout_id"]):
+            run.update(rollout_id=body["rollout_id"], instruction="Review rollout " + body["rollout_id"],
+                       proposal=None)
+        elif set(body) == {"camera", "action"}:
+            self.target(body["action"], 1)
+            run.update(proposal=body["action"], instruction="Operator proposal", preview=self.preview(body["action"]))
+        else:
+            raise ValueError
+        (agent.root / run["id"]).mkdir()
+        agent.frame(run, "before", *self.frame(camera))
+        return agent.stage(run)
+
+    def bind(self, run):
+        if not self.get("/v1/status")["ready"] or self.review_agent.revision() != run["revision"]:
+            raise ValueError
+        run.update(before=snapshot(self.status), motion_gate=self.motion_gate, approval=False)
+        rollout = run.get("rollout_id")
+        payload = dict(rollout_id=rollout) if rollout else dict(steps=[self.target(run["proposal"], 1)])
+        deadline = time.monotonic() + 25
+        plan = self.transport.call("plans", dict(payload, execute=False))["plan"]
+        if (not re.fullmatch(ID, plan["id"]) or plan["preview_only"] is not True
+                or plan["version"] != "roborun.plan/1" or plan["status"] != "preview"
+                or plan.get("rollout_id") != rollout or plan.get("steps") != payload.get("steps", [])
+                or (rollout and not re.fullmatch(r"[0-9a-f]{64}", plan["trajectory_digest"]))):
+            raise ValueError
+        reasons = [*self.motion_gate["interlocks"], *plan["guard_reasons"]]
+        if not bound(plan, run, time.time()):
+            reasons.append("Station plan blocked, stale or mismatched")
+        if not rollout:
+            preview = run["preview"]
+            step = preview["step"]
+            geometry = self.motion_gate["joint_diagnostics"][step["side"]]["geometry"]
+            if (not all(lo <= x <= hi for x, (lo, hi) in zip(preview["points"][-1], WORKSPACE))
+                    or geometry["clearance_mm"] is None
+                    or geometry["clearance_mm"] + 1000 * step.get("delta_m", [0]*3)[2] < 0):
+                reasons.append("Projected workspace or table violation")
+            preview["summary"] = preview["summary"].removeprefix("BLOCKED · ")
+        run.update(plan=plan, guard_reasons=list(dict.fromkeys(reasons)))
+        return min(deadline, time.monotonic()+plan["expires_at"]-time.time())
+
+    def persist(self, run):
+        with self.lock:
+            save(self.review_agent.root / run["id"] / "run.json", run)
+
+    def decision(self, op, body):
+        agent = self.review_agent
+        run, deadline = agent.pending or (None, 0)
+        if not run:
+            raise ValueError
+        plan = run["plan"]
+        expected = dict(proposal_id=run["proposal_id"], revision=run["revision"], plan_id=plan["id"])
+        if op == "approve":
+            expected["on_site"] = True
+            if "rollout_id" in plan:
+                expected["trajectory_digest"] = plan["trajectory_digest"]
+        if body != expected or (op == "approve" and body["on_site"] is not True):
+            raise ValueError
+        route = "plans/" + plan["id"]
+        if op == "reject":
+            response = self.transport.call(route + "/cancel", {})
+            if response["plan"]["id"] != plan["id"] or response["plan"]["status"] != "cancelled":
+                raise ValueError
+            agent.pending = None
+            run.update(state="rejected", outcome="no motion", feedback="Station plan cancelled")
+            try:
+                agent.frame(run, "after", *self.frame(run["camera"]))
+            except (ValueError, RuntimeError, OSError):
+                run["capture_unavailable"] = True
+            self.persist(run)
+            return run
+        with self.dispatch:
+            if (run["guard_reasons"] or not self.get("/v1/status")["ready"]
+                    or self.motion_gate["interlocks"] or agent.revision() != run["revision"]
+                    or time.monotonic() >= deadline or not bound(plan, run, time.time())
+                    or time.monotonic_ns()-run["frames"]["before"]["stamp"] > 27_000_000_000):
+                agent.invalidate("blocked")
+                raise ValueError
+            agent.pending = None
+            run.update(state="executing", approval=True, decision="approve", samples=[])
+            self.persist(run)
+            self.last_stop = dict(confirmed=False)
+            try:
+                payload = dict(approve=True)
+                if "rollout_id" in plan:
+                    payload.update(trajectory_digest=plan["trajectory_digest"])
+                reply = self.transport.call(route + "/execute", payload)
+                task = reply["task"]
+                if (reply["plan"]["id"] != plan["id"] or not re.fullmatch(ID, task["id"])
+                        or ("rollout_id" in plan and (task["plan_id"] != plan["id"]
+                            or any(task[k] != plan[k] for k in ("rollout_id", "trajectory_digest"))))):
+                    raise ValueError
+                run.update(task_id=task["id"], task_state=task["status"])
+                self.active = run
+                self.attended = time.monotonic()
+                self.persist(run)
+                threading.Thread(target=self.monitor, args=(run, agent.session), daemon=True).start()
+            except Exception:
+                self.active = None
+                result = self.brake()
+                agent.reset()
+                run.update(state="failed", outcome="Execution unverified", stop=result, feedback=result["message"])
+                self.persist(run)
+            return dict(run)
+
+    def attend(self, body):
+        if not self.active or body != {"task_id": self.active["task_id"]}:
+            raise ValueError
+        self.attended = time.monotonic()
+        return dict(attended=True)
+
+    def brake(self):
+        try:
+            result = self.transport.call("stop", {})
+            if (result["confirmed"] is not True or result["state"] != "stopped"
+                    or result["holding"] != dict(left=False, right=False)):
+                raise ValueError
+            s = self.read_station("status")
+            if (s["instance"] != self.status["instance"] or s["moving"]
+                    or type(s["stop_epoch"]) is not int or any(s["holding"].values())):
+                raise ValueError
+            result.update(stop_epoch=s["stop_epoch"], task_state=(s.get("latest") or {}).get("status"),
+                          message="Station confirmed STOP · epoch " + str(s["stop_epoch"]))
+        except Exception:
+            result = dict(confirmed=False, message=EMERGENCY)
+        self.last_stop = result
+        return result
+
+    def stop(self):
+        with self.dispatch:
+            self.epoch += 1
+            run = self.active
+            if run:
+                run["stop_requested"] = time.monotonic()
+            result = self.brake()
+            if run:
+                run.update(stop=result, feedback=result["message"])
+        with self.lock:
+            agent = self.review_agent
+            agent.invalidate("aborted")
+            agent.reset()
+            if run:
+                self.persist(run)
+        return result
+
+    def monitor(self, run, session):
+        agent = self.review_agent
+        task = run["task_id"]
+        seq = 0
+        try:
+            while True:
+                s = self.read_station("status")
+                current = s["task"] or s["latest"]
+                if current["id"] != task or s["instance"] != run["before"]["instance"]:
+                    raise ValueError
+                point = snapshot(s)
+                run["phase"] = current.get("phase")
+                run["samples"].append(point)
+                if current["status"] in ("failed", "done", "stopped"):
+                    if (not 0 <= time.monotonic()-s["feedback_at"] <= .11 or
+                            (current["status"] == "done" and (
+                                s["moving"] or s["stop_epoch"] != run["before"]["stop_epoch"]))):
+                        raise ValueError
+                    run.update(task_state=current["status"], outcome=current.get("outcome") or current["status"],
+                               measured=point, delta=delta(run["before"], point))
+                    break
+                if "stop_requested" in run:
+                    if time.monotonic()-run["stop_requested"] > 2:
+                        raise ValueError
+                    time.sleep(.04)
+                    continue
+                if (current["status"] != "running" or agent.session != session or not s["controller"]
+                        or s["stop_epoch"] != run["before"]["stop_epoch"]
+                        or time.monotonic()-self.attended > 1 or len(run["samples"]) > 1500
+                        or not 0 <= time.monotonic()-s["feedback_at"] <= .11
+                        or not (s.get("tactile") or {}).get("ok")):
+                    raise ValueError
+                if "rollout_id" in run:
+                    beat = self.transport.call("tasks/" + task + "/heartbeat", dict(seq=seq))
+                    if beat["seq"] != seq or beat["status"] != "running":
+                        raise ValueError
+                    seq += 1
+                if "during" not in run["frames"]:
+                    agent.frame(run, "during", *self.frame(run["camera"]))
+                self.persist(run)
+                time.sleep(.065)
+        except Exception:
+            with self.dispatch:
+                result = run.get("stop") or self.brake()
+            run.update(task_state="failed", outcome="Execution unverified", stop=result, feedback=result["message"])
+        finally:
+            try:
+                agent.frame(run, "after", *self.frame(run["camera"]))
+            except Exception:
+                run["capture_unavailable"] = True
+            with self.lock:
+                if run.get("stop"):
+                    agent.reset()
+                run.update(state=run["task_state"], heartbeat_count=seq)
+                self.active = None
+                self.persist(run)

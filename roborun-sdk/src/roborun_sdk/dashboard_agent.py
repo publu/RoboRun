@@ -149,6 +149,19 @@ def parse(raw, *, mode="task"):
     return value
 
 
+def omit_invalid(run):
+    """Discard untrusted model output before saving or serving, including older runs."""
+    if run.get("state") == "invalid":
+        raw = run.pop("raw", None)
+        run.pop("parsed", None)
+        run.pop("predicted_effect", None)
+        run.update(raw_omitted=True, answer=None, proposal=None)
+        if isinstance(raw, str):
+            data = raw.encode("utf-8", "replace")
+            run.update(raw_length=len(data), raw_sha256=hashlib.sha256(data).hexdigest())
+    return run
+
+
 class Agent:
     def __init__(self, world, runs_dir):
         self.w = world
@@ -168,6 +181,9 @@ class Agent:
         self.reset()
         for path in self.root.glob("*/run.json"):
             r = json.loads(path.read_text())
+            if r["profile"] == world.profile and r["state"] == "invalid" and (
+                    "raw" in r or "parsed" in r or r.get("answer") is not None):
+                save(path, omit_invalid(r))
             if r["profile"] == world.profile and r["state"] in (
                 "executing",
                 "proposed",
@@ -264,7 +280,7 @@ class Agent:
         if path == "/v1/runs":
             runs = []
             for p in self.root.glob("*/run.json"):
-                r = json.loads(p.read_text())
+                r = omit_invalid(json.loads(p.read_text()))
                 if r["profile"] == w.profile:
                     runs.append(
                         {
@@ -288,7 +304,7 @@ class Agent:
         )
         if match:
             folder = self.root / match[1]
-            r = json.loads((folder / "run.json").read_text())
+            r = omit_invalid(json.loads((folder / "run.json").read_text()))
             if r["profile"] != w.profile:
                 raise ValueError
             if match[2]:
@@ -313,6 +329,8 @@ class Agent:
         if b is None:
             return self.read(path)
         if path == "/v1/stop":
+            if getattr(w, "commissioned", False):
+                return w.stop()
             with w.lock:
                 stopped = w.post(path, b, client)
                 self.invalidate("aborted")
@@ -369,6 +387,13 @@ class Agent:
                         raise ValueError
                     self.consent = b["cameras"]
                 return dict(cameras=self.consent, data=DATA if self.consent else [])
+            if getattr(w, "commissioned", False):
+                if op == "preview":
+                    return w.manual(b)
+                if op == "attend":
+                    return w.attend(b)
+                if op in ("approve", "reject"):
+                    return w.decision(op, b)
             if op in ("approve", "reject"):
                 return self.decide(op, b)
             if op == "ask":
@@ -493,18 +518,15 @@ class Agent:
                     )
             except ParameterBoundsError as exc:
                 r.update(answer=None, validation_error=str(exc), state="invalid")
-            except (ValueError, KeyError, TypeError, OverflowError):
-                if r["parsed"] is None and not raw.lstrip().startswith(
-                    ("{", "[", "```")
-                ):
-                    r["answer"] = raw
+            except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
                 r.update(
                     validation_error="Expected a scene answer or one valid action within current limits.",
                     state="invalid",
                 )
-            save(folder / "run.json", r)
+            omit_invalid(r)
             if mode == "task" and r["proposal"]:
-                self.pending = (r, time.monotonic() + 90)
+                return self.stage(r)
+            save(folder / "run.json", r)
             return r
 
     def frame(self, r, name, data, stamp):
@@ -524,7 +546,9 @@ class Agent:
             if (
                 (self.flags["simulated"] and (parent["state"] != "done" or not parent.get("approval")))
                 or (not self.flags["simulated"] and (not parent.get("proposal")
-                    or parent["state"] not in ("rejected", "blocked", "aborted")))
+                    or (parent["state"] not in ("rejected", "blocked", "aborted")
+                        and not (getattr(w, "commissioned", False) and parent.get("plan")
+                                 and parent["state"] in ("done", "stopped")))))
                 or parent["tools"] != schema(w)
                 or camera not in w.names
                 or body["_session"] != self.session
@@ -571,9 +595,15 @@ class Agent:
             if callable(getattr(w, "preview", None)):
                 run["preview"] = w.preview(action)
             self.frame(run, "before", jpeg, stamp)
-            save(folder / "run.json", run)
-            self.pending = (run, time.monotonic() + 90)
-            return run
+            return self.stage(run)
+
+    def stage(self, run):
+        deadline = time.monotonic() + 90
+        if getattr(self.w, "commissioned", False):
+            deadline = self.w.bind(run)
+        save(self.root / run["id"] / "run.json", run)
+        self.pending = (run, deadline)
+        return run
 
     def decide(self, op, b):
         w = self.w

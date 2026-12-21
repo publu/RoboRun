@@ -358,3 +358,70 @@ def test_socket_length():
     Station("/" + "a" * 106)
     with pytest.raises(ValueError, match="AF_UNIX"):
         Station("/" + "a" * 107)
+
+
+def test_invalid_run_omission_http(tmp_path):
+    """Exercise real history serialization, including migration of pre-0.1.4 runs."""
+    import threading
+    from http.server import ThreadingHTTPServer
+    from roborun_sdk.dashboard_agent import omit_invalid
+    from roborun_sdk.t701_station import Station
+    from roborun_station.simulation import dashboard_handler
+
+    rid = "a" * 32
+    folder = tmp_path / rid
+    folder.mkdir()
+    text = "unvalidated model material"
+    old = dict(id=rid, created=1, profile="t701_ht", state="invalid", raw=text,
+               parsed=dict(answer=text), answer=text, predicted_effect=text,
+               validation_error="Expected a scene answer or one valid action within current limits.")
+    path = folder / "run.json"
+    path.write_text(json.dumps(old))
+    expected = omit_invalid(dict(old))
+    assert expected["raw_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+    with ThreadingHTTPServer(("127.0.0.1", 0), None) as server:
+        server.RequestHandlerClass = dashboard_handler(Station(tmp_path / "broker"), server.server_port, tmp_path)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            root = f"http://127.0.0.1:{server.server_port}/v1/runs"
+            assert json.loads(path.read_text()) == expected
+            for value in [path.read_bytes(), urlopen(root).read(), urlopen(root + "/" + rid).read()]:
+                assert text.encode() not in value
+                assert b'"raw"' not in value and b'"parsed"' not in value
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def test_operator_is_not_loaded_by_review():
+    subprocess.run([sys.executable, "-c", """
+import sys
+from roborun_sdk.t701_station import Station
+Station('broker')
+assert 'roborun_sdk.t701_commissioned' not in sys.modules
+"""], check=True)
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:8120", "http://127.0.0.1:8135", "http://localhost:8121",
+    "http://127.0.0.1:8121/v/demo/", "http://127.0.0.1:8121?next=8120",
+])
+def test_operator_origin(url):
+    from roborun_sdk.t701_commissioned import operator_port
+    with pytest.raises(ValueError):
+        operator_port(url)
+
+
+def test_bound_operator_plan():
+    from roborun_sdk.t701_commissioned import bound
+    arms = {s: dict(joints_rad=[0.] * 7) for s in ("right", "left")}
+    run = dict(before=dict(instance="one", stop_epoch=2, arms=arms))
+    plan = dict(executable=True, instance="one", stop_epoch=2, guard_reasons=[],
+                observation=dict(arms={s: a["joints_rad"] for s, a in arms.items()}),
+                created_at=1, expires_at=26)
+    assert bound(plan, run, 2)
+    assert not bound(plan, run, 26)
+    for patch in [dict(instance="two"), dict(stop_epoch=3), dict(guard_reasons=["interlock"]),
+                  dict(executable=False), dict(expires_at=27)]:
+        assert not bound(dict(plan, **patch), run, 2)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roborun-sdk"
-version = "0.1.3"
+version = "0.1.4"
 description = "Roborun: put your robot arms on Roborun. roborun up, profiles (incl. your own from a URDF), arm adapters, the station."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,7 +17,7 @@ license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
 # The base install is what the client, your own drivers and rules (StreamedArm, ArmAdapter) and the `roborun` command need.
 # Everything heavy or hardware-specific is an extra; [robot] is the whole robot, and it is what install.sh installs.
 dependencies = ["packaging>=23", "pyyaml>=6",
-                "roborun-station>=0.1.3,<0.2"]            # the station logic around your ArmAdapter (pure Python)
+                "roborun-station>=0.1.4,<0.2"]            # the station logic around your ArmAdapter (pure Python)
 
 [project.optional-dependencies]
 render = ["numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.8", "av>=14"]

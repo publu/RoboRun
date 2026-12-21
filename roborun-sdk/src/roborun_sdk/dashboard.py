@@ -15,6 +15,9 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=18130)
     parser.add_argument("--station")
     parser.add_argument("--t701", action="store_true", help="T701 camera and proposal review, no motor control")
+    parser.add_argument("--t701-commissioned", action="store_true",
+                        help="Enable local on-site review and explicit operator decisions")
+    parser.add_argument("--station-url", help="Dedicated local commissioned API origin")
     parser.add_argument("--camera-socket", default="~/roborun/t701/.run/camera.sock")
     parser.add_argument("--runs-dir")
     parser.add_argument("--t701-read-only", action="store_true",
@@ -120,14 +123,22 @@ def main(argv=None):
             self.end_headers()
             self.wfile.write(data)
 
-    if args.t701:
+    if bool(args.station_url) != args.t701_commissioned or (args.t701 and args.t701_commissioned):
+        parser.error("--station-url requires --t701-commissioned alone")
+    if args.t701 or args.t701_commissioned:
         if args.port == 8120 or args.station or args.t701_read_only:
             parser.error("Use a dedicated dashboard port with --t701")
         from roborun_station.simulation import dashboard_handler
         from .t701_station import Station
         try:
-            station = Station(args.camera_socket)
-        except ValueError as exc:
+            if args.t701_commissioned:
+                from .t701_commissioned import Operator
+                station = Operator(args.station_url, args.camera_socket)
+                args.runs_dir = args.runs_dir or "~/.local/share/roborun/operator-runs"
+                args.station = f"http://127.0.0.1:{args.port}"
+            else:
+                station = Station(args.camera_socket)
+        except (ValueError, OSError, RuntimeError) as exc:
             parser.error(str(exc))
         Handler = dashboard_handler(station, args.port, args.runs_dir, Handler)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
