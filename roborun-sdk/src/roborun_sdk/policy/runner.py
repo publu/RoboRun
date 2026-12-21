@@ -27,7 +27,7 @@ from pathlib import Path
 from . import consent as consent_mod
 from .provider import (Chunk, Needs, PolicyNotStarted, PolicyRefused, ProviderError, RunSpec)
 from .record import (MB, Paths, Recorder, TaskRecord, append_line, cap_text, make_room, recording_settings,
-                     robot_runtime, robot_wants_dataset, runtime_config, write_episode, write_json)
+                     robot_runtime, robot_wants_dataset, runtime_config, telemetry_payload, write_episode, write_json)
 from .station import Cameras, Observer, Station, StationRefused, arms_of, hold_generation
 from .wording import provider_text
 
@@ -101,7 +101,8 @@ class PolicyRunner:
                  ask=None, shadow=False, dataset=True, max_tool_speed=None, wait_ready=WAIT_READY_S,
                  max_chunk_age=MAX_CHUNK_AGE_S, stall_limit=STALL_LIMIT_S, station_url=None, runtime=None,
                  camera_socket=None, config=None, dataset_root=None, on_event=None, clock=time.monotonic,
-                 sleep=None, start_motion_s=START_MOTION_S, provider_name=None):
+                 sleep=None, start_motion_s=START_MOTION_S, provider_name=None, supervised=None):
+        self.supervised = supervised
         from .registry import create
         self.provider = create(provider, options) if isinstance(provider, str) else provider
         own = getattr(self.provider, 'name', None)              # the provider's own name, else how it was named here
@@ -122,7 +123,7 @@ class PolicyRunner:
         robot_json = dict(config) if config is not None else _config()
         self.config = robot_json or {}
         from .. import robot
-        self.station = Station(station_url or self.config.get('station') or f'http://127.0.0.1:{robot.STATION_PORT}')
+        self.station = None if supervised is not None else Station(station_url or self.config.get('station') or f'http://127.0.0.1:{robot.STATION_PORT}')
         self.runtime = Path(runtime) if runtime else robot_runtime(self.config)
         # robot-wide, as for every task: this computer's installed robot.json and its runtime's config.json decide, whatever
         # config= or runtime= say (they only say where things are); --no-dataset can only turn it off
@@ -163,6 +164,8 @@ class PolicyRunner:
         self.buffer_s, self.buffer_at = 0.0, clock()       # what the station had left at the last accepted push
         self.events = queue.Queue()
         self.notices_seen = set()
+        self._pose_samples = []
+        self._last_pose_sample = 0.0
 
     # ---- events --------------------------------------------------------------------------------------------------------
     def say(self, event, **fields):
@@ -181,6 +184,8 @@ class PolicyRunner:
     # ---- before the lease ------------------------------------------------------------------------------------------------
     def admit(self):
         """needs() and the match check: offline, nothing sent, nothing leased. Returns (spec, needs, drive sides)."""
+        if self.supervised is not None:
+            raise PolicyRefused('Supervised policies require a teaching proposal')
         if not self.shadow and not self.prompt:
             raise PolicyRefused('a policy run needs a prompt (what the arms should do)')
         if not 0.5 <= self.seconds <= MAX_SECONDS:
@@ -218,6 +223,10 @@ class PolicyRunner:
             raise
         except Exception as exc:
             raise PolicyRefused(f'{self.provider_name}: {type(exc).__name__}: {exc}') from exc
+        resolved_model = getattr(self.provider, 'model', None)
+        if isinstance(resolved_model, str) and resolved_model.strip():
+            self.model = resolved_model.strip()
+            spec = replace(spec, model=self.model)
         if not isinstance(needs, Needs):
             raise PolicyRefused(f'{self.provider_name}.needs() must return a Needs')
         missing = [s for s in needs.arms if s not in have]
@@ -264,6 +273,8 @@ class PolicyRunner:
     def run(self):
         """Blocks until the run ends; returns a RunResult (or a ShadowReport for a shadow run). Raises PolicyRefused before
         anything was sent, PolicyNotStarted when the model was ready only after the start-motion limit."""
+        if self.supervised is not None:
+            return self.supervised.run(self)
         self.t_start = self.clock()
         try:
             from .record import close_orphans
@@ -329,9 +340,10 @@ class PolicyRunner:
 
     # ---- warm-up and the first chunk
     def _warm_up(self):
-        """Ask for chunks until the first one arrives (nothing leased). Returns (obs, chunk, t_ready)."""
+        """Ask for chunks until the first one arrives (nothing leased). Returns (obs, chunk)."""
         deadline = self.t_start + self.wait_ready
         asked_again = False
+        refreshed_cold = False
         retry_at = None
         while True:
             self._check_user_stop()
@@ -375,10 +387,18 @@ class PolicyRunner:
                     raise PolicyNotStarted('model ready; run again')
                 asked_again = True                # a fresh observation and a fresh chunk: this one is stale
                 continue
-            if ready - obs.t > self.max_chunk_age:
+            age = ready - obs.t
+            if age > self.max_chunk_age:
                 self.counts['discarded_late'] += 1
                 continue
-            self.say('policy_ready', after_s=round(ready - self.t_start, 1), rows=len(next(iter(chunk.rows.values()))))
+            rows_n = len(next(iter(chunk.rows.values())))
+            span_s = rows_n / max(1.0, float(chunk.hz))
+            # A cold session's first call (e.g. ~2 s on a 1.6 s chunk) leaves no future rows to play: grab one warm chunk
+            # right away before taking the lease so the arms start smoothly without an immediate refusal/hold.
+            if not refreshed_cold and age >= span_s:
+                refreshed_cold = True
+                continue
+            self.say('policy_ready', after_s=round(ready - self.t_start, 1), rows=rows_n)
             return obs, chunk
 
     def _request_blocking(self):
@@ -523,7 +543,9 @@ class PolicyRunner:
                 self.recorder = Recorder(self.paths, Station(self.station.url), self.cams, roles, prompt=self.prompt,
                                          sides=sides, jaw_range={a.side: a.jaw_range for a in self.spec.arms},
                                          cap_bytes=cfg['run_cap_mb'] * MB, day_room_bytes=day_room,
-                                         min_free_bytes=cfg['min_free_mb'] * MB, cleanup=self.recording_cleanup).start()
+                                         min_free_bytes=cfg['min_free_mb'] * MB, cleanup=self.recording_cleanup,
+                                         arm_models={a.side: a.model for a in self.spec.arms},
+                                         provider=self.provider_name, model=self.model).start()
                 return
             except OSError as exc:                     # a disk that filled between the check and the first write
                 self.recorder = None
@@ -698,6 +720,12 @@ class PolicyRunner:
             elif t >= next_observe:
                 self._refill_tick()                    # an observe tick: the provider keeps its own history
                 next_observe = t + observe_period
+            if self.recorder is None and t - self._last_pose_sample >= 0.2:
+                last_pose = getattr(self.observer, 'last_pose', None)
+                if isinstance(last_pose, dict) and isinstance(last_pose.get('measured'), dict):
+                    sides = [a.side for a in self.spec.arms]
+                    self._pose_samples.append((t, {s: last_pose['measured'].get(s) for s in sides}))
+                    self._last_pose_sample = t
             self._update_record()
             self.sleep(max(0.0, period - (self.clock() - t)))
 
@@ -797,7 +825,8 @@ class PolicyRunner:
         if ok:
             meta = dict(outcome.meta or {})
             line.update(rows=len(next(iter(outcome.rows.values()), [])), hz=outcome.hz,
-                        provider_ms=meta.get('provider_ms'), request_bytes=meta.get('request_bytes'),
+                        provider_ms=meta.get('provider_ms'), gateway_ms=meta.get('gateway_ms'),
+                        network_ms=meta.get('network_ms'), request_bytes=meta.get('request_bytes'),
                         response_bytes=meta.get('response_bytes'))
         elif isinstance(outcome, ProviderError):
             line.update(code=outcome.code, retryable=outcome.retryable, warming=outcome.warming,
@@ -871,7 +900,18 @@ class PolicyRunner:
             if self.recording_cleanup:
                 rec_info['cleanup'] = list(self.recording_cleanup)
             episode = dict(recorded=False, why='no recording')
-        summary = self._summary(status, reason, message, rec_info, episode)
+        telemetry_summary = (rec_info or {}).get('telemetry')
+        if telemetry_summary is None and self._pose_samples and hasattr(self, 'spec'):
+            try:
+                telem = telemetry_payload(self._pose_samples, [a.side for a in self.spec.arms],
+                                          arm_models={a.side: a.model for a in self.spec.arms}, prompt=self.prompt,
+                                          task_id=self.id, provider=self.provider_name, model=self.model,
+                                          status=status, stop_reason=reason, frames={})
+                write_json(self.paths.policy / 'telemetry.json', telem)
+                telemetry_summary = telem['summary']
+            except Exception:
+                telemetry_summary = None
+        summary = self._summary(status, reason, message, rec_info, episode, telemetry_summary)
         try:
             write_json(self.paths.policy / 'summary.json', summary)
         except OSError:
@@ -881,10 +921,11 @@ class PolicyRunner:
             self.record.close(final_status, final=message, error=message if final_status == 'failed' else None,
                               stop_reason=reason, safety=self._safety(),
                               recording=self._recording_view(rec_info),
-                              dataset=dict(recorded=(episode or {}).get('recorded'), why=(episode or {}).get('why')))
+                              dataset=dict(recorded=(episode or {}).get('recorded'), why=(episode or {}).get('why')),
+                              telemetry=telemetry_summary)
         return RunResult(task_id=self.id, status=status, stop_reason=reason, message=message, summary=summary)
 
-    def _summary(self, status, reason, message, rec_info, episode):
+    def _summary(self, status, reason, message, rec_info, episode, telemetry_summary=None):
         return dict(id=self.id, provider=self.provider_name, model=self.model, status=status, stop_reason=reason,
                     message=message, requests=self.counts['requests'], chunks_pushed=self.counts['chunks_pushed'],
                     chunks_accepted=self.counts['chunks_accepted'], discarded_late=self.counts['discarded_late'],
@@ -892,7 +933,7 @@ class PolicyRunner:
                     rtt_ms=dict(p50=_percentile(self.rtts, 50), p90=_percentile(self.rtts, 90),
                                 max=round(max(self.rtts), 1) if self.rtts else None),
                     safety=self._safety() if self.lease is not None else None, recording=rec_info, dataset=episode,
-                    arms=list(getattr(self, 'leased', ())), seconds=self.seconds)
+                    telemetry=telemetry_summary, arms=list(getattr(self, 'leased', ())), seconds=self.seconds)
 
     # ---- shadow: nothing leased, nothing moves
     def _shadow(self):

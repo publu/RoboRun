@@ -44,9 +44,30 @@ class MitCanArm(MotorArm):
     question_timeout_s = 0.03
     missed_cycles_allowed = 10
 
-    def __init__(self, *args, bitrate=BITRATE, **kw):
+    REVIVE_RAMP_S = 0.6                # a re-enabled motor's stiffness comes back over this long
+    REVIVE_MAX_JUMP_RAD = 0.5          # a motor that comes back this far from where it was is not trusted
+    REVIVE_LIMIT = (5, 10.0)           # more re-enables than this within this many seconds: give up (a real fault)
+
+    def __init__(self, *args, bitrate=BITRATE, missed_cycles_allowed=None, auto_reenable=False, velocity_feedforward=None,
+                 **kw):
         super().__init__(*args, **kw)
         self.bitrate = bitrate
+        # robot.yaml: send the shaped joint velocity (times this share, 0 .. 1) as the MIT velocity target, so kd damps the
+        # tracking error instead of braking every fast move (0 = the old behaviour: velocity target 0)
+        self.velocity_feedforward = 0.0
+        if velocity_feedforward is not None:
+            f = float(velocity_feedforward)
+            if not 0.0 <= f <= 1.0:
+                raise ValueError('velocity_feedforward: a share from 0 to 1')
+            self.velocity_feedforward = f
+        self.auto_reenable = bool(auto_reenable)   # robot.yaml: a motor that rebooted (power blip) is re-enabled in place
+        self._revived = {}                         # motor name -> monotonic time of its last re-enable
+        self._revive_log = []
+        if missed_cycles_allowed is not None:            # robot.yaml: ride through a flaky chain connector for longer
+            n = int(missed_cycles_allowed)
+            if not 1 <= n <= 500:
+                raise ValueError('missed_cycles_allowed: 1 .. 500 control cycles (5 s at 100 Hz)')
+            self.missed_cycles_allowed = n
         self.can = None
         self._fd = False
         self._expect_replies = False
@@ -120,9 +141,19 @@ class MitCanArm(MotorArm):
         s = motor.spec
         return float(s['pmax']), float(s['vmax']), float(s['tmax'])
 
-    def _mit(self, motor, position, kp, kd):
-        self._send(self._command_id(motor), mit_payload(position, 0.0, min(kp, KP_MAX), min(kd, KD_MAX), 0.0,
+    def _mit(self, motor, position, kp, kd, velocity=0.0):
+        vmax = self._scale(motor)[1]
+        velocity = max(-vmax, min(vmax, velocity))
+        self._send(self._command_id(motor), mit_payload(position, velocity, min(kp, KP_MAX), min(kd, KD_MAX), 0.0,
                                                         *self._scale(motor)))
+
+    def _feedforward(self):
+        """motor name -> velocity target (motor frame, rad/s) from the shaper, when velocity_feedforward is on."""
+        shaper = getattr(self, '_shaper', None)
+        if not self.velocity_feedforward or shaper is None or getattr(shaper, 'v', None) is None:
+            return {}
+        return {m.name: m.sign * float(v) * self.velocity_feedforward
+                for m, v in zip(self.joints, shaper.v) if m is not None}
 
     def _collect(self, window):
         """Take state frames until every motor has answered or the window closes."""
@@ -151,6 +182,8 @@ class MitCanArm(MotorArm):
             for motor in self.motors:
                 reading = got.get(motor.name)
                 if reading is not None:
+                    if self._engaged and self.auto_reenable:
+                        self._maybe_revive(motor, reading, self._seen.get(motor.name))
                     self._seen[motor.name], self._missed[motor.name] = reading, 0
                     continue
                 quiet.append(motor)
@@ -163,9 +196,29 @@ class MitCanArm(MotorArm):
             if self._engaged:
                 for motor in self.motors:
                     reading = self._seen[motor.name]
-                    if reading.fault is None and not self._enabled_ok(reading):
+                    reviving = time.monotonic() - self._revived.get(motor.name, -1e9) < self.REVIVE_RAMP_S
+                    if reading.fault is None and not self._enabled_ok(reading) and not reviving:
                         reading.fault = 'the motor switched itself off'
             return dict(self._seen)
+
+    def _maybe_revive(self, motor, reading, before):
+        """auto_reenable: a motor that answers switched off without a fault code rebooted (a power blip on its chain). If it
+        reads where it was, enable it again here; _command eases its stiffness back in. Anything else stays a fault."""
+        if reading.fault is not None or self._enabled_ok(reading) or before is None:
+            return
+        if abs(reading.pos - before.pos) > self.REVIVE_MAX_JUMP_RAD:
+            return                                                         # its reading jumped: the fault path stops the arm
+        now = time.monotonic()
+        if now - self._revived.get(motor.name, -1e9) < self.REVIVE_RAMP_S:
+            return                                                         # the enable is already on its way
+        n, window = self.REVIVE_LIMIT
+        self._revive_log = [t for t in self._revive_log if now - t < window] + [now]
+        if len(self._revive_log) > n:
+            return                                                         # rebooting over and over: let it stop
+        self._send(self._command_id(motor), self._enable_frame(motor))
+        self._revived[motor.name] = now
+        print(json.dumps({'event': 'motor_reenabled', 'motor': motor.name, 'id': motor.id,
+                          'position_rad': round(float(reading.pos), 4)}), flush=True)
 
     def jaw_squeeze(self):
         motor, cap = self.gripper, self.gripper.spec.get('max_torque_nm')
@@ -212,6 +265,7 @@ class MitCanArm(MotorArm):
         return None
 
     def _command(self, targets, ramp):
+        ff = self._feedforward()
         for motor, position in targets:
             pmax = self._scale(motor)[0]
             cap = motor.spec.get('max_torque_nm')
@@ -221,7 +275,12 @@ class MitCanArm(MotorArm):
                 now = self._last[motor.name].pos
                 position = max(now - cap / motor.kp, min(now + cap / motor.kp, position))
             stiffness = motor.kp if motor.name in self._adopted else motor.kp * ramp
-            self._mit(motor, max(-pmax, min(pmax, position)), stiffness, motor.kd)
+            since = time.monotonic() - self._revived.get(motor.name, -1e9)
+            velocity = ff.get(motor.name, 0.0) if motor.name in self._adopted else 0.0
+            if since < self.REVIVE_RAMP_S:                                  # re-enabled after a reboot: ease back in
+                stiffness *= max(0.0, since / self.REVIVE_RAMP_S)
+                velocity = 0.0
+            self._mit(motor, max(-pmax, min(pmax, position)), stiffness, motor.kd, velocity)
         self._expect_replies = True
 
     def _damp(self, motor, position):

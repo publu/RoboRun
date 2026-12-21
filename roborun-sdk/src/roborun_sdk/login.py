@@ -65,7 +65,7 @@ def start(server, file: Path, name=None, out=_say, clock=time.time, keep=False):
     if status != 200:
         raise SystemExit(f'could not start sign-in ({status}): {((start or {}).get("error") or {}).get("message", "")}')
     out(f"Open {start['verification_uri_complete']} and approve this computer.")
-    out("Sign in there with your Roborun key. Roborun is invite-only: if you don't have a key, email support@roborun.dev.")
+    out("Sign in there with your email (we'll email you a sign-in link/code and API key) or an existing Roborun key.")
     out(f"Check that the page shows the code {start['user_code']}.")
     p = dict(server=server, file=str(Path(file).expanduser()), device_code=start['device_code'], user_code=start['user_code'],
              url=start['verification_uri_complete'], expires_at=clock() + start.get('expires_in', 600),

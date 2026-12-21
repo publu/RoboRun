@@ -1,0 +1,75 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#30393e;--mint:#7aefcb;--muted:#aab9be}
+body{margin:0;background:#0b1013;color:#eef4f5;font:16px/1.5 system-ui,sans-serif}
+header{position:sticky;top:0;background:#101619;z-index:2;border-bottom:1px solid var(--line)}
+.bar,main{width:min(1216px,94%);margin:auto}
+.bar,.row,strong,#station{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar{padding:14px 0}
+strong{margin-right:auto;font-size:21px;letter-spacing:-1px;gap:7px}
+svg,small,a,.ok,#sensors{color:var(--mint)}
+button,select,input,textarea{font:inherit;background:#1c262c;color:inherit;padding:10px 14px;border-radius:8px;border:1px solid #425059;min-height:44px;max-width:100%}
+button,summary,select{cursor:pointer}
+button{font-weight:600;font-size:14px}
+button:hover{border-color:var(--mint)}
+button:disabled{opacity:.54;cursor:default}
+.primary{background:var(--mint);color:#08251f}
+#stop{background:#ff6868;color:#250909;letter-spacing:1px;padding-inline:24px}
+:focus-visible{outline:3px solid #ffe294;outline-offset:3px}
+main{padding:22px 0 60px}
+#connect{max-width:630px;margin:5vh auto;padding:clamp(20px,4vw,48px)}
+section,details{background:#141c20;border:1px solid var(--line);padding:22px;border-radius:14px;margin-bottom:16px;min-width:0;overflow-wrap:anywhere}
+h1{font-size:clamp(26px,3vw,38px);letter-spacing:-.04em;margin:6px 0 18px}
+h2,summary{font-weight:600;font-size:18px;margin:0}
+small,#motion,#fresh,#sensors{font:600 13px/1.6 monospace;letter-spacing:.06em;text-transform:uppercase}
+#badge{background:#263638;padding:4px 10px;border-radius:5px}
+.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:18px}
+.grid>div{min-width:0}
+#image{width:100%;aspect-ratio:4/3;object-fit:contain;background:black;border-radius:8px;margin-top:14px}
+#station{align-items:end}
+#station label{flex:1;min-width:min(100%,245px)}
+input:not([type=checkbox]),textarea,#protocol{display:block;width:100%;margin-top:5px;background:#0c1215}
+label,p,#fresh{color:var(--muted);font-size:15px}
+form label,.share{display:block;margin:14px 0}
+#station label{margin-bottom:0}
+.share{display:flex;gap:10px;align-items:start}
+input[type=checkbox]{accent-color:var(--mint);width:20px;height:20px;min-height:0;flex:none}
+pre{background:#090f12;color:#ddfff5;padding:16px;white-space:pre-wrap;border-radius:8px;line-height:1.9}
+#notice:not(:empty){padding:10px 0 20px;color:#ffcf84}
+#answer:not(:empty),#runs{margin:16px 0;white-space:pre-wrap}
+#runs button{display:block;width:100%;text-align:left;margin-top:8px}
+#fresh,#history,#motion{margin-left:auto}
+@media(max-width:800px){.grid{grid-template-columns:1fr;gap:0}.bar{gap:6px}.bar button{padding:6px 9px;font-size:13px}#stop{order:-1;padding-inline:12px}strong{order:-2}section,details{padding:16px}}
+@media(max-width:540px){.bar button:not(#stop){width:calc(50% - 3px)}}
+[hidden]{display:none!important}
+html{scroll-padding-top:135px}
+#result,#learning,#player,#correct{margin-top:18px}
+#frames{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--muted);text-transform:capitalize}
+figure img,#recorded{display:block;width:100%;border-radius:8px}
+#recorded{max-width:480px}
+#player,#learning,#correct{padding:16px;background:#0c1215;border-radius:10px}
+#pair,#report{white-space:pre-wrap;line-height:1.9}
+#timeline{accent-color:var(--mint)}
+#runs{max-height:360px;overflow:auto;padding:6px}
+#result .grid>div{margin-top:16px}
+.row>*{min-width:0;max-width:100%}
+@media(max-width:540px){#frames{gap:5px}figcaption{font-size:12px}#scope{font-size:11px}#result{padding:12px}#player,#learning,#correct{padding:10px}}
+
+pre,code{overflow-wrap:anywhere}
+#fresh:not(:empty){margin:12px 0}
+#stations{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;margin-bottom:20px}
+#stations button{text-align:left;padding:16px}
+#gate{border-color:#725530;background:#231e18;color:#ffe0a5;padding:16px 20px}
+#gate strong{font-size:17px;letter-spacing:0}
+#gate details{background:transparent;padding:0;margin:10px 0 0;border:none}
+#gate summary,.hint,#capture,#diagnosis,#recovery{font-size:14px}
+#diagnosis{white-space:pre-line;line-height:2}
+#capture{font:12px/1.6 monospace;color:var(--muted);margin:10px 0}
+#localModel{margin-top:12px}
+#recovery li{margin-block:7px}
+#consent{margin-left:0}
+#answer{line-height:1.6}
+#reasons,#sharing{overflow-wrap:anywhere}
+#frames figure:only-child{grid-column:span 2}
+#frames img{max-height:280px;object-fit:contain;background:black}

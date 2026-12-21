@@ -47,3 +47,9 @@ h2 { font-size: 16px; margin: 0 0 10px; }
 .player-top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .player input[type="range"] { width: 100%; }
 select, .player button { font: inherit; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
+.telem { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.telem-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.telem-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.telem-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; background: var(--bg); }
+.telem-card canvas { width: 100%; height: 160px; display: block; border-radius: 6px; background: var(--panel); }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }

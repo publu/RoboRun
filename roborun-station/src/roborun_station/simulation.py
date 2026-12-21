@@ -1,0 +1,152 @@
+"""Loopback simulation transport. Renderers must run on their owning threads."""
+
+import hashlib
+import json
+import re
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
+from .http import web_refusal
+
+
+def serve(world, *, port=None, runs_dir=None, dashboard_port=18130):
+    port = port or {"arm": 18120, "rover": 18121}.get(world.kind, 18122)
+    handler = dashboard_handler(world, port, runs_dir)
+    with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
+        print(f"Simulation http://127.0.0.1:{port} simulated=true physical_accuracy_eligible=false", flush=True)
+        server.serve_forever()
+
+
+def dashboard_handler(world, port, runs_dir, assets=None):
+    from roborun_sdk.dashboard_agent import Agent, ParameterBoundsError
+    simulated = getattr(world, "flags", {}).get("simulated", True)
+
+    def allowed(headers):
+        origin = headers.get("Origin", "")
+        if len(headers.get_all("Origin") or []) != 1:
+            return False
+        if origin == "https://app.roborun.app":
+            return True
+        if not simulated:
+            return origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+        match = re.fullmatch(r"http://(?:127[.]0[.]0[.]1|localhost)(?::([1-9][0-9]{0,4}))?", origin)
+        return bool(match and int(match[1] or 80) <= 65535)
+
+    agent = Agent(world, runs_dir)
+
+    class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def respond(self, code, value):
+            self.send_response(code)
+            origin = self.headers.get("Origin")
+            self.send_header("Vary", "Origin")
+            if allowed(self.headers):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header(
+                    "Access-Control-Allow-Headers", "Content-Type, X-RoboRun-Session, X-RoboRun-Sim-Client"
+                )
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+                self.send_header(
+                    "Access-Control-Expose-Headers",
+                    "X-RoboRun-Frame-Age-Ms, X-RoboRun-Frame-Redacted, X-RoboRun-Capture-Monotonic-Ns, X-RoboRun-Simulated, X-RoboRun-Frame-SHA256, X-RoboRun-Physical-Accuracy-Eligible",
+                )
+            self.send_header("X-RoboRun-Simulated", str(simulated).lower())
+            self.send_header("X-RoboRun-Physical-Accuracy-Eligible", "false")
+            self.send_header("Cache-Control", "no-store")
+            if isinstance(value, tuple):
+                data, stamp = value
+                self.send_header("X-RoboRun-Frame-Age-Ms", str((time.monotonic_ns()-stamp)/1e6))
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("X-RoboRun-Frame-Redacted", "true")
+                self.send_header("X-RoboRun-Capture-Monotonic-Ns", str(stamp))
+                self.send_header(
+                    "X-RoboRun-Frame-SHA256", hashlib.sha256(data).hexdigest()
+                )
+            else:
+                data = json.dumps(
+                    dict(
+                        value,
+                        simulated=simulated,
+                        physical_accuracy_eligible=False,
+                        measurement_source="simulated" if simulated else "physical",
+                    ),
+                    allow_nan=False,
+                ).encode()
+                self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            origin = self.headers.get("Origin")
+            if self.command == "GET" and assets and not self.path.startswith("/v1/"):
+                return assets.do_GET(self)
+            if allowed(self.headers) or (not origin and self.command == "GET"
+                                         and self.headers.get("Sec-Fetch-Site") == "same-origin"):
+                from copy import deepcopy
+
+                headers = deepcopy(self.headers)
+                del headers["Origin"]
+                del headers["Sec-Fetch-Site"]
+            else:
+                headers = self.headers
+            refusal = web_refusal(headers, port, self.command)
+            if refusal:
+                return self.respond(refusal[0], dict(error=refusal[1]))
+            path = unquote(self.path.split("?")[0])
+            if self.command == "OPTIONS":
+                return self.respond(200, {})
+            try:
+                body = None
+                if self.command == "POST":
+                    if origin and (
+                        self.headers.get_content_type() != "application/json"
+                        or not (
+                            path.startswith(("/v1/agent/", "/v1/runs/"))
+                            or path == "/v1/stop"
+                        )
+                    ):
+                        return self.respond(403, dict(error="Dashboard route required"))
+                    body = json.loads(
+                        self.rfile.read(int(self.headers["Content-Length"]))
+                    )
+                    if not isinstance(body, dict):
+                        raise ValueError
+                value = agent.route(
+                    path,
+                    body,
+                    self.headers.get("X-RoboRun-Session"),
+                    self.headers.get("X-RoboRun-Sim-Client"),
+                )
+            except ParameterBoundsError as exc:
+                return self.respond(400, dict(error=str(exc)))
+            except (
+                ValueError,
+                TypeError,
+                KeyError,
+                OverflowError,
+                IndexError,
+                AttributeError,
+            ):
+                return self.respond(
+                    400,
+                    dict(
+                        error="Invalid request or expired proposal. Reconnect and ask again."
+                    ),
+                )
+            except (RuntimeError, OSError):
+                return self.respond(
+                    503,
+                    dict(
+                        error="Station or model unavailable. Check connection and retry."
+                    ),
+                )
+            self.respond(200, value)
+
+        do_POST = do_OPTIONS = do_GET
+
+    return Handler

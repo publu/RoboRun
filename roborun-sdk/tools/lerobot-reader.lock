@@ -1,0 +1,8 @@
+lerobot==0.3.3
+datasets==3.6.0
+torch==2.7.1+cpu
+torchvision==0.22.1+cpu
+pyarrow==26.0.1
+av==19.0.2
+numpy==2.5.5
+torchcodec==0.5

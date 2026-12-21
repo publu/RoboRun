@@ -1,9 +1,10 @@
-"""Run a DreamLabs policy (Dream-1) on your arms through Roborun, from Python.
+"""Run a DreamLabs policy (Dream-1) on your arms through Roborun, from Python — using the same Robot client so you can
+switch between DreamLabs and Roborun's hosted API by changing one argument.
 
     pip install 'roborun-sdk[dreamlabs]'          # DreamLabs' client (dreamlabs-client) and the face blur
     # set up your DreamLabs credentials as DreamLabs documents them (DREAM_API_KEY, or ~/.dreamlabs/credentials)
     roborun up                                    # two YAM arms, cameras top, left and right
-    roborun python dreamlabs_policy.py check      # offline: does the model fit this robot? nothing is sent
+    roborun python dreamlabs_policy.py check      # local check: does the model fit this robot? nothing is sent
     roborun python dreamlabs_policy.py shadow     # asks the model, moves nothing, reports what it would do
     roborun python dreamlabs_policy.py run "fold the towel"
 
@@ -18,27 +19,27 @@ the joint angles), and recent camera frames (face-blurred), with your DreamLabs 
 """
 import sys
 
-from roborun_sdk import policy
+from roborun_sdk.client import Robot
 
 MODEL = 'dreamlabs/dream-1-beta'
 
 
 def main(argv):
     what = argv[0] if argv else 'check'
+    # Bind a Robot handle to DreamLabs (switch back to Roborun's hosted API by using plain Robot()).
+    # consent=True agrees, for this run only, to send what the docstring above lists to DreamLabs.
+    robot = Robot().with_policy('dreamlabs', model=MODEL, consent=True)
     if what == 'check':
-        print(policy.check('dreamlabs', model=MODEL))
+        print(robot.check_policy())
         return 0
-    # consent=True: you agree, for this run only, to send what the docstring above lists to DreamLabs. Without it (and
-    # without an answer stored by `roborun policy run` in a terminal) the run is refused and nothing is sent.
+    prompt = ' '.join(argv[1:]) or 'fold the towel'
     if what == 'shadow':
-        report = policy.run('dreamlabs', model=MODEL, prompt=' '.join(argv[1:]) or 'fold the towel', shadow=True,
-                            seconds=20, consent=True)
-        print(report)
+        task = robot.run(prompt, mode='preview', seconds=20)
+        print(task['summary'])
         return 0
-    result = policy.run('dreamlabs', model=MODEL, prompt=' '.join(argv[1:]) or 'fold the towel', arms='both', seconds=60,
-                        consent=True)
-    print(result.task_id, result.status, result.stop_reason, result.message)
-    return 0 if result.status in ('done', 'stopped') else 1
+    task = robot.run(prompt, arm='both', seconds=60)
+    print(task['id'], task['status'], task.get('stop_reason'), task['message'])
+    return 0 if task['status'] in ('done', 'stopped') else 1
 
 
 if __name__ == '__main__':

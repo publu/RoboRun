@@ -63,7 +63,7 @@ np = lazy('numpy', 'cameras', globals())   # imported when a frame is first hand
 ROLES = ('top', 'left', 'right')
 STREAM_SCHEMES = ('rtsp', 'rtsps', 'rtmp', 'http', 'https', 'udp', 'tcp', 'file')
 CUSTOM_SOURCE = re.compile(r'(.+\.py|[A-Za-z_][\w.]*):[A-Za-z_]\w*')
-CAMERA_KEYS = {'source', 'width', 'height', 'fps', 'rotate', 'exposure', 'card'}    # card: camera_card.py, never a class's
+CAMERA_KEYS = {'source', 'width', 'height', 'fps', 'rotate', 'exposure', 'card', 'fresh_s'}    # card: camera_card.py, never a class's
 EXPOSURE_KEYS = {'managed', 'target_median', 'limit_us', 'seed_us', 'smooth_idle'}
 ROTATIONS = (0, 90, 180, 270)
 STREAM_OPEN_MS, STREAM_READ_MS = 10000, 5000
@@ -186,6 +186,8 @@ def camera_settings(role, entry):
         out['height'] = _number(role, 'height', entry['height'], 16, MAX_WIDTH, True)
     if entry.get('fps') is not None:
         out['fps'] = _number(role, 'fps', entry['fps'], 1, 240, True)
+    if entry.get('fresh_s') is not None:          # a camera whose frames arrive late (a slow link) may be older than FRESH_S
+        out['fresh_s'] = _number(role, 'fresh_s', entry['fresh_s'], .1, STALL_S)
     rotate = entry.get('rotate') or 0
     if rotate not in ROTATIONS:
         raise ValueError(f'camera {role}: rotate must be 0, 90, 180 or 270, not {rotate!r}')
@@ -951,7 +953,7 @@ class Broker:
             live = 0
             for role, source in self.sources.items():
                 model = self.models.get(role) or {}
-                fresh = role not in errors and ages.get(role, 1e9) <= self.fresh_s
+                fresh = role not in errors and ages.get(role, 1e9) <= self._fresh_s(role)
                 live += fresh
                 cameras[role] = dict(state='streaming' if fresh else 'failed' if role in errors else 'connecting',
                                      source=source.source, depth=model.get('depth_available'), error=errors.get(role),
@@ -972,6 +974,10 @@ class Broker:
                           extra_roles=[r for r in self.sources if r not in ROLES])
         return result
 
+    def _fresh_s(self, role):
+        """How old a frame of this camera may be and still be served as current: its fresh_s setting, else FRESH_S."""
+        return float((getattr(self.sources.get(role), 'settings', None) or {}).get('fresh_s') or self.fresh_s)
+
     def frame(self, role, after):
         if not isinstance(role, str) or (role not in ROLES and role not in self.sources) or \
                 (after is not None and (isinstance(after, bool) or not isinstance(after, int) or after < 0)):
@@ -984,7 +990,7 @@ class Broker:
             if role in self.errors:
                 raise ValueError(f"No fresh acquired frame: the {role} camera failed: {self.errors[role]['message']}")
             frame = self.frames.get(role)
-            if frame is None or not 0 <= time.monotonic() - frame['acquired_at_s'] <= self.fresh_s:
+            if frame is None or not 0 <= time.monotonic() - frame['acquired_at_s'] <= self._fresh_s(role):
                 raise ValueError('No fresh acquired frame')
             if after is not None and frame['frame_id'] <= after:
                 raise ValueError('No new frame')

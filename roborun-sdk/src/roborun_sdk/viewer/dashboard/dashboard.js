@@ -1,0 +1,463 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const show = (id,visible) => $(id).hidden = !visible;
+const write = (id,value) => $(id).textContent = value;
+const query = new URLSearchParams(location.search);
+const data = ['jpeg','instruction','tools'];
+let base, session, caps, pending, current, lastFrame=0, stamp=0, busy=false, moving=false, modelReady=false, live=false;
+let contact=null, frameAge=0;
+const agentStation=c=>c?.simulated===true||c?.simulated===false&&c.agent_review===true;
+const config=()=>({endpoint:$('endpoint').value, model:$('name').value, protocol:$('protocol').value});
+$('localModel').onclick=()=>{
+  $('endpoint').value='http://127.0.0.1:18080/v1/chat/completions';
+  $('name').value='Qwen/Qwen3-VL-2B-Instruct';$('protocol').value='openai';
+  $('settings').oninput();
+};
+async function discover(){
+  const entries=discoveryPorts.map(port=>{
+    const button=document.createElement('button');
+    const address='http://127.0.0.1:'+port;
+    const label=({18130:'T701-HT',18120:'MuJoCo arm',18121:'MuJoCo rover'})[port]||'Custom';
+    button.textContent=label+' · Checking';
+    button.onclick=handle(async()=>{$('url').value=address;await connect()});
+    fetch(address+'/v1/capabilities',{cache:'no-store',credentials:'omit',redirect:'error',targetAddressSpace:'loopback',signal:AbortSignal.timeout(2600)})
+      .then(r=>r.json()).then(c=>{
+        if(!agentStation(c)||!c.profile)throw Error();
+        button.textContent=c.profile+' · '+(c.connected?'Online':'Stale')+' · '+port;
+        button.classList.toggle('ok',!!c.connected);
+      }).catch(()=>button.textContent=label+' · Offline · '+port);
+    return button;
+  });
+  $('stations').replaceChildren(...entries);
+}
+$('scan').onclick=discover;
+let generation=0, sharing=false, frameBusy=false, polling=false;
+$('url').value=query.get('station') || localStorage.getItem('station') || 'http://127.0.0.1:18120';
+show('history',location.hostname==='app.roborun.app');
+
+async function api(path,body,timeout=5000) {
+  const version=generation;
+  const headers={};
+  if(session) headers['X-RoboRun-Session']=session;
+  if(body && (base?.includes('/k/')||new URL(base).port==='8120'||!agentStation(caps)))throw Error('Read-only station.');
+  if(body) headers['Content-Type']='application/json';
+  const response=await fetch(base+'/v1/'+path,{
+    method:body?'POST':'GET',headers,body:JSON.stringify(body),credentials:'omit',
+    cache:'no-store',redirect:'error',targetAddressSpace:'loopback',signal:AbortSignal.timeout(timeout)
+  });
+  const result=await response.json();
+  if(version!==generation) throw Error('Station changed.');
+  if(!response.ok) throw Error(result.error || 'Request failed.');
+  contact=new Date();
+  return result;
+}
+const post=(name,b={},timeout)=>api('agent/'+name,b,timeout);
+function notice(error){write('notice',error.message||error)}
+function handle(fn){return async event=>{
+  event.preventDefault();
+  try{notice('');await fn()}catch(error){notice(error)}
+}}
+function pill(id,state,ok){
+  write(id,(id==='robot'?'Robot':'Model')+' · '+state);
+  $(id).classList.toggle('ok',ok);
+}
+function controls(){
+  const fresh=performance.now()-lastFrame+frameAge<3000 && lastFrame>0;
+  $('ask').disabled=$('scene').disabled=!live||!fresh||!sharing||!modelReady||busy||moving;
+  $('take').disabled=!live||!fresh||busy||moving;
+  $('approve').disabled=!live||!fresh||busy||moving||!pending;
+  $('camera').disabled=busy||moving;
+  for(const input of $('settings').elements)input.disabled=busy||moving;
+  $('localModel').disabled=busy||moving;
+  $('consent').disabled=busy||!modelReady;
+  const age=lastFrame?((performance.now()-lastFrame+frameAge)/1000).toFixed(1)+' s':'unavailable';
+  const state=live?(fresh?'● Live':'Stale'):($('monitor').hidden?'Offline':'Read-only');
+  write('fresh',contact?state+' · Frame age '+age+' · Last contact '+contact.toLocaleString():'');
+  if(live&&!fresh)show('image',false);
+}
+function clear(){
+  sharing=false;pending=null;
+  $('consent').checked=false;
+  show('decision',false);
+  controls();
+}
+function shareText(){
+  if(!$('name').value.trim()){
+    write('sharing','Configure a model first to preview what will be shared.');
+    return;
+  }
+  write('sharing',(caps.simulated?'Simulation':'Physical')+' · Share one face-filtered or rendered JPEG from '+$('camera').value+', camera ID, instruction, tools, provenance and response format with '+$('name').value+' at '+$('endpoint').value+' per request this session.');
+}
+function setup(sim){
+  show('setup',sim);show('custom',!sim);
+  $('url').value=sim?'http://127.0.0.1:'+($('world').value==='arm'?18120:18121):localStorage.getItem('customStation')||'';
+  write('kind',$('world').value);
+}
+$('sim').onclick=$('world').onchange=()=>setup(true);
+$('own').onclick=()=>setup(false);
+$('robot').onclick=()=>{show('connect',$('connect').hidden||!live);if(!$('connect').hidden)discover();$('url').focus()};
+$('model').onclick=()=>{
+  if(!live){show('connect',true);return}
+  $('config').open=true;$('endpoint').focus();
+};
+async function check(){
+  modelReady=false;controls();pill('model','Checking');
+  try{
+    const m=await post('model/check',{},8000);
+    modelReady=m.status==='ready';
+  }finally{
+    pill('model',modelReady?'Ready':'Unavailable',modelReady);
+    $('config').open=!modelReady;
+    if(!modelReady) notice('Check the model ID, inference URL and model list endpoint, then Save & check.');
+    controls();
+  }
+}
+$('settings').onsubmit=handle(async()=>{
+  clear();modelReady=false;
+  await post('model',{endpoint:$('endpoint').value,model:$('name').value,protocol:$('protocol').value});
+  shareText();await check();
+});
+$('settings').oninput=()=>{clear();shareText();modelReady=false;pill('model','Unsaved');controls()};
+$('consent').onchange=handle(async()=>{
+  const cameras=$('consent').checked?[$('camera').value]:[];
+  clear();$('consent').checked=!!cameras.length;busy=true;controls();
+  try{
+    const c=await post('consent',{cameras,data,model:config(),simulated:caps.simulated});
+    sharing=$('consent').checked=c.cameras.includes($('camera').value);
+  }finally{busy=false;$('consent').checked=sharing;controls()}
+});
+$('camera').onchange=handle(async()=>{
+  clear();write('capture','');lastFrame=stamp=0;shareText();show('image',false);
+  await post('consent',{cameras:[],data});
+});
+async function frame(){
+  if(frameBusy||!live)return;
+  frameBusy=true;
+  const cam=$('camera').value, version=generation, started=performance.now();
+  try{
+    const response=await fetch(base+'/v1/cameras/'+encodeURIComponent(cam)+'.jpg',{
+      cache:'no-store',credentials:'omit',redirect:'error',targetAddressSpace:'loopback',signal:AbortSignal.timeout(2500)
+    });
+    const header=k=>response.headers.get('X-RoboRun-'+k);
+    const captured=Number(header('Capture-Monotonic-Ns'));
+    if(!response.ok||header('Frame-Redacted')!=='true'||header('Simulated')!==String(caps.simulated)||!(captured>stamp))return;
+    const bytes=await response.arrayBuffer();
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    if(digest!==header('Frame-SHA256'))return;
+    const img=new Image();
+    img.src=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
+    await img.decode();
+    if(version!==generation||cam!==$('camera').value){URL.revokeObjectURL(img.src);return}
+    URL.revokeObjectURL($('image').src);
+    $('image').src=img.src;show('image',true);
+    stamp=captured;lastFrame=performance.now();contact=new Date();
+    frameAge=Number(header('Frame-Age-Ms')||0)+lastFrame-started;
+    const card=caps.cameras.find(c=>c.id===cam);
+    write('capture',img.naturalWidth+' × '+img.naturalHeight+' · '+(caps.simulated?'Rendered':(card.pose_verified?'Pose available':'Pose unverified')+' · Calibration '+(typeof card.calibration==='string'?card.calibration:'metadata available'))+' · '+captured+' ns · SHA-256 '+digest);
+    controls();
+  }catch{ /* freshness timer disables actions */ }
+  finally{frameBusy=false;controls()}
+}
+function feedback(s){
+  caps.revision=s.revision; moving=s.moving;
+  const gate=s.motion_gate;
+  show('gate',!!gate&&!gate.motion_enabled);
+  if(gate&&!gate.motion_enabled){
+    write('reasons',gate.interlocks.join(' · '));
+    write('diagnosis',Object.entries(gate.joint_diagnostics).map(([side,r])=>side+' · '+r.detail+'\n'+r.checks.map(j=>'J'+j.joint+' '+j.encoder_rad.toFixed(5)+' rad '+(j.command_ok?'✓':'outside command bounds')).join('   ')).join('\n'));
+    $('recovery').replaceChildren(...gate.recovery.map(text=>{const li=document.createElement('li');li.textContent=text;return li}));
+  }
+  write('motion',moving?'Executing':gate&&!gate.motion_enabled?'Review only':s.stop?.confirmed?'Stopped':'Idle');
+  write('sensors',telemetry(s.telemetry||{}));controls();
+}
+function telemetry(t){
+  const lines=[];
+  if(caps.sensors.includes('tactile')&&t.force_n)
+    lines.push(...Object.entries(t.force_n).map(([k,v])=>k+' '+v.toFixed(2)+' N'));
+  if(caps.sensors.includes('odometry')&&t.base)
+    lines.push('Odometry '+Object.entries(t.base).map(([k,v])=>k+' '+v.toFixed(3)+(k==='yaw'?' rad':' m')).join('  '));
+  if(caps.sensors.includes('joint_tracking')&&t.tracking_error)
+    lines.push('Joint error '+t.tracking_error.map(v=>v.toFixed(3)).join(' / '));
+  return lines.join('  ·  ');
+}
+function release(){
+  if(session)fetch(base+'/v1/agent/disconnect',{method:'POST',headers:{'Content-Type':'application/json','X-RoboRun-Session':session},body:'{}',keepalive:true,credentials:'omit',redirect:'error',targetAddressSpace:'loopback'}).catch(()=>{});
+  session=null;
+}
+window.addEventListener('pagehide',release);
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
+function hardwareStatus(status){
+  if(status.simulated!==false||!status.arms)throw Error('Hardware status unavailable.');
+  write('hardwareProfile',status.profile);
+  $('arms').replaceChildren(...Object.entries(status.arms).map(([side,arm])=>{
+    const row=document.createElement('p');
+    const motors=(arm.motors||[]).map(m=>'M'+m.id+' '+(m.fresh?'fresh':'stale')+' fault '+(m.fault??'?'));
+    const issue=[arm.error,arm.fault,status.manipulator?.[side]?.last_error].filter(Boolean).join(' · ');
+    const readiness=document.createElement('strong');
+    readiness.textContent=issue||!arm.ok?'Attention: '+side+': '+(issue.replace(new RegExp('^'+side+':\\s*'),'')||'Check arm'):side+' · Readiness unverified';
+    const transport=[arm.can?.state&&'CAN '+arm.can.state,...motors].filter(Boolean);
+    row.append(readiness,document.createElement('br'),'Transport · '+transport.join(' · '));
+    return row;
+  }));
+}
+function disconnect(){
+  show('monitor',false);$('stop').disabled=true;
+  release();
+  generation++;live=false;session=null;clear();show('connect',true);show('work',false);
+  pill('robot','Offline');pill('model','Unchecked');
+  $('station').querySelector('button').textContent='Retry';
+  notice('Start the dashboard-compatible station at this address, then retry.');
+}
+async function connect(){
+  if((moving||busy)&&live)throw Error("Stop motion before switching stations.");
+  const address=stationOrigin($('url').value);
+  if(live&&address!==base&&query.has('station'))history.replaceState(null,'',location.pathname);
+  release();generation++;live=false;modelReady=false;session=null;current=null;lastFrame=stamp=0;clear();
+  contact=null;controls();
+  show('network',location.origin==='https://app.roborun.app');
+  base=address;
+  if(address==='http://127.0.0.1:8120' && location.hostname==='app.roborun.app'){
+    const link=JSON.parse(sessionStorage.getItem('roborun.local')||'null');
+    if(!/^[\w-]{20,}$/.test(link?.key||'')){
+      location.assign('/connect?next='+encodeURIComponent('/?station='+address));
+      return;
+    }
+    base='http://127.0.0.1:8135/k/'+link.key;
+  }
+  $('stop').disabled=true;show('monitor',false);
+  write('capture','');write('answer','');show('result',false);show('image',false);show('work',false);
+  pill('robot','Connecting');pill('model','Unchecked');
+  $('station').querySelector('button').textContent='Connect';
+  try{
+    caps=await api('capabilities');
+    if(new URL(address).port==='8120'||!agentStation(caps)){
+      const [status,list]=await Promise.all([api('status'),api('cameras')]);
+      hardwareStatus(status);
+      write('cameraList','Cameras · '+list.cameras.map(c=>[c.id,c.label].filter(Boolean).join(' — ')).join(', '));
+      pill('robot','Read-only',true);pill('model','Unavailable');
+      show('connect',false);show('monitor',true);
+      return;
+    }
+    if(!caps.connected||typeof caps.simulated!=='boolean'||!caps.cameras.length)throw Error();
+    session=(await post('session')).session;
+    localStorage.setItem('station',base);
+    if(!discoveryPorts.includes(Number(new URL(base).port)))localStorage.setItem('customStation',base);
+    $('camera').replaceChildren(...caps.cameras.map(c=>new Option(c.label===c.id?c.id:c.label+' · '+c.id,c.id)));
+    $('tools').replaceChildren(...caps.tools.map(t=>{
+      const p=document.createElement('p');
+      p.textContent=t.name+' · '+t.description+' '+Object.entries(t.parameters).map(([k,v])=>parameterName(k,v.unit,t.name)+' '+(v.min!=null?v.min+'…'+v.max:v.type)+' '+(v.unit||'')).join(', ');
+      return p;
+    }));
+    write('profile',caps.profile);write('badge',caps.simulated?'Simulation':'Hardware');
+    pill('robot','Connected',true);show('connect',false);show('work',true);
+    $('stop').disabled=false;live=true;feedback(caps);frame();
+  }catch{
+    disconnect();
+    if(address==='http://127.0.0.1:8120')notice('Browser access blocked or station offline. Run roborun dashboard --t701-read-only and connect to http://127.0.0.1:18130.');
+    return;
+  }
+  await recent();
+  const last=localStorage.getItem('run:'+base+':'+caps.profile);
+  if(last&&/^[a-f0-9]{32}$/.test(last)){
+    try{display(await api('runs/'+last))}catch{notice('Saved run unavailable on this station.')}
+  }
+  const m=await api('agent/model');
+  $('endpoint').value=m.endpoint||'';$('name').value=m.model||'';$('protocol').value=m.protocol||'openai';
+  shareText();$('config').open=true;
+  if(m.model)await check();
+  else pill('model','Offline');
+}
+$('station').onsubmit=handle(connect);
+function parameterName(key,unit,tool){
+  const suffix=unit&&'_'+unit.toLowerCase();
+  const lower=key.toLowerCase();
+  if(unit&&lower===unit.toLowerCase())key=tool;
+  const name=suffix&&lower.endsWith(suffix)?key.slice(0,-suffix.length):key;
+  return name.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());
+}
+function action(r){
+  if(!r.proposal)return '';
+  const p=r.proposal,params=r.tools.find(t=>t.name===p.tool).parameters;
+  return p.tool+'('+Object.entries(p.arguments).map(([k,v])=>parameterName(k,params[k].unit,p.tool)+' = '+v+(params[k].unit?' '+params[k].unit:'')).join(', ')+')';
+}
+function display(r,propose=false){
+  current=r;
+  localStorage.setItem('run:'+base+':'+caps.profile,r.id);
+  review(r);
+  write('approve',r.parent_id?'Approve Correction':'Approve');
+  const describe=r.mode==='describe';
+  pending=!describe&&propose&&r.state==='proposed'?r:null;
+  const lines=[];
+  if(typeof r.answer==='string'){
+    const placeholder=/^(?:explanation[\s.,!]*)*$/i.test(r.answer.trim());
+    lines.push(placeholder?'Unverified model text · No substantive explanation provided.':'Unverified model text · '+r.answer);
+  }
+  lines.push(r.validation_error);
+  if(!describe)lines.push(action(r),r.predicted_effect?'Model prediction · '+r.predicted_effect:'');
+  if(describe)lines.push(r.proposal_suppressed||r.proposal?'Read-only scene check · Unsolicited action ignored.':'Read-only scene check · No action available.');
+  else if(r.state==='answered'&&!r.proposal)lines.push('No action proposed.');
+  if(!describe&&caps.preview_supported&&r.preview?.points)lines.push('Preview · '+r.preview.points.map(p=>p.join(', ')).join(' → ')+' '+(r.preview.unit||''));
+  if(!describe&&r.preview?.summary)lines.push(r.preview.summary);
+  if(r.state==='blocked')lines.push(r.feedback,...(r.motion_gate?.recovery||[]));
+  $('answer').title=!describe&&r.proposal?'Schema fields · '+Object.keys(r.proposal.arguments).join(', '):'';
+  write('answer',lines.filter(Boolean).join('\n\n'));
+  show('decision',!!pending);show('result',true);
+  write('requested',r.parent_id?'Human correction · '+action(r):r.instruction+(!describe&&r.proposal?' · '+action(r):''));
+  write('measured',[r.parent_id?'Correction only':null,r.state,r.outcome,r.feedback,r.state==='failed'?'Check the station and retry.':null].filter(Boolean).join(' · '));
+  controls();
+}
+async function recent(){
+  const {runs}=await api('runs');
+  $('runs').replaceChildren(...runs.map(r=>{
+    const button=document.createElement('button');
+    button.textContent=(r.parent_id?'Correction · '+r.proposal.tool:r.instruction)+' · '+r.state+' · '+r.outcome;
+    button.onclick=handle(async()=>{display(await api('runs/'+r.id));$('result').focus()});
+    return button;
+  }));
+  if(!runs.length)write('runs','No runs yet. Ask about the scene to start.');
+}
+async function ask(instruction,mode='task'){
+  if(!instruction.trim())throw Error('Enter an instruction.');
+  busy=true;pending=null;show('decision',false);controls();write('answer','Waiting for the model…');
+  try{
+    const result=await post('ask',{instruction,mode,camera:$('camera').value},130000);
+    display({...result,mode},mode==='task');
+    await recent();
+  }catch(error){
+    write('answer','No current proposal. Check the model and try again.');
+    const m=await api('agent/model');
+    if(m.status==='unavailable'){modelReady=false;pill('model','Unavailable');$('config').open=true}
+    throw error;
+  }finally{busy=false;$('consent').checked=sharing;controls()}
+}
+$('task').onsubmit=handle(()=>ask($('instruction').value));
+$('scene').onclick=handle(()=>ask($('instruction').value.trim()||'What do you see in the current scene? Describe only. Do not propose motion.','describe'));
+for(const op of ['approve','reject'])$(op).onclick=handle(async()=>{
+  const {proposal_id,revision}=pending;
+  pending=null;show('decision',false);busy=true;controls();
+  try{display(await post(op,{proposal_id,revision}));await recent()}
+  finally{busy=false;controls()}
+});
+$('stop').onclick=handle(async()=>{
+  clear();write('motion','Stopping');
+  try{
+    const result=await api('stop',{});
+    if(current?.state==='proposed')display(await api('runs/'+current.id));
+    await recent();
+    if(result.local_aborted){notice(result.message);write('answer',result.message);return}
+    if(!result.confirmed)throw Error();
+    notice('Stop confirmed. Renew sharing before asking again.');
+  }catch{notice('STOP UNCONFIRMED. Use the local emergency stop.')}
+});
+async function poll(){
+  controls();
+  if(polling||(!live&&$('monitor').hidden))return;
+  const version=generation;
+  polling=true;
+  try{
+    const previous=pending;
+    const s=await api('status',undefined,3000);
+    if(!live){hardwareStatus(s);return}
+    if(!s.connected||s.instance!==caps.instance){disconnect();return}
+    feedback(s);
+    if(previous===pending&&pending&&(s.revision!==pending.revision||s.pending_proposal_id!==pending.proposal_id)){
+      clear();notice('Proposal expired. Renew sharing and ask again.');
+    }
+    if(current?.state==='executing'){
+      const r=await api('runs/'+current.id);
+      if(r.state!=='executing'){display(r);await recent()}
+    }
+  }catch{if(version===generation)disconnect()}finally{polling=false}
+}
+setInterval(frame,500);setInterval(poll,850);
+if($('url').value==='http://127.0.0.1:18121'){
+  $('world').value='rover';write('kind','rover');
+}
+
+function review(run){
+  write('scope',run.simulated?'Simulation only · excluded from physical accuracy':'Hardware');
+  show('review',!!run.frames?.before);
+  for(const id of ['correct','player','learning'])show(id,false);
+  write('progress','');
+  if(!run.frames?.before)return;
+  write('tracking',run.measured?telemetry(run.measured):run.simulated?'Pre-motion record':'Review captures only · No physical motion');
+  $('frames').replaceChildren(...Object.entries(run.frames).map(([name,f])=>{
+    const figure=document.createElement('figure'),img=new Image(),caption=document.createElement('figcaption');
+    img.crossOrigin='anonymous';img.alt=run.camera+' '+name+' motion';img.src=base+f.url;
+    caption.textContent=name+' · '+run.camera+' · '+f.sha256.slice(0,10);caption.title=f.sha256+' · '+f.stamp+' ns';figure.append(img,caption);return figure;
+  }));
+  show('replay',!!run.frames.during||!run.simulated&&!!run.frames.after);
+  show('take',!!run.proposal&&(run.state==='done'||!run.simulated&&['blocked','rejected','aborted'].includes(run.state))&&caps.tools.length>0&&caps.tools.some(t=>t.name===run.proposal.tool));
+  if(run.parent_id){
+    show('learning',true);
+    write('pair','Original request · '+run.instruction+'\nProposed · '+action({...run,proposal:run.original})+' → Corrected · '+action(run));
+    reports(run.artifacts||{},run.state==='done');
+  }
+}
+function reports(a,done){
+  const lines=[];
+  show('export',done&&!a.export);show('train',!!a.export&&!a.train);show('eval',!!a.train&&!a.eval);
+  if(a.export)lines.push('LeRobot v2.1 · '+a.export.frames+' frames · '+a.export.dataset);
+  if(a.train)lines.push(a.train.recipe+' · '+a.train.frames+' training frames · MSE '+a.train.mse+'\nWeights SHA-256 · '+a.train.digest);
+  if(a.eval)lines.push('Held out · '+a.eval.frames+' frames · '+a.eval.parent+' MSE '+a.eval.baseline_mse+' · Candidate MSE '+a.eval.mse+'\n'+(a.eval.mse>a.eval.baseline_mse?'Baseline has lower error.':a.eval.mse===a.eval.baseline_mse?'Equal error.':'Candidate has lower error.')+' Offline comparison only. No policy activated.');
+  write('report',lines.join('\n'));
+}
+function operation(op,fn){
+  $(op).onclick=handle(async()=>{
+    const run=current;
+    $(op).disabled=true;write('progress','Working…');
+    try{
+      const result=await api('runs/'+run.id+'/'+op,{},60000);
+      if(current!==run)return;
+      fn(result,run);write('progress','');
+    }catch(error){
+      if(current===run)write('progress','Could not finish. Check station storage and dataset dependencies, then retry.');
+      throw error;
+    }finally{$(op).disabled=false}
+  });
+}
+for(const op of ['export','train','eval'])operation(op,(result,run)=>{
+  run.artifacts??={};run.artifacts[op]=result;reports(run.artifacts,true);
+});
+operation('replay',({rows})=>{
+  const slider=$('timeline');
+  slider.max=rows.length-1;slider.value=0;
+  slider.oninput=()=>{
+    const row=rows[slider.value];
+    $('recorded').src='data:image/jpeg;base64,'+row.front_jpeg;
+    write('metrics','Frame '+(1+Number(slider.value))+' / '+rows.length+' · '+(row.label?row.label+' review · '+row.capture_monotonic_ns+' ns':(row.sim_time_s-rows[0].sim_time_s).toFixed(2)+' s · '+telemetry(row)));
+  };
+  show('player',true);slider.oninput();slider.focus();
+});
+$('take').onclick=()=>{
+  $('correct').dataset.revision=caps.revision;
+  $('tool').replaceChildren(...caps.tools.map(t=>new Option(t.label+' · '+t.name,t.name)));
+  $('tool').value=current.proposal.tool;
+  if(!$('tool').value)$('tool').selectedIndex=0;
+  show('correct',true);$('tool').onchange();$('tool').focus();
+};
+$('tool').onchange=()=>{
+  const tool=caps.tools.find(t=>t.name===$('tool').value);
+  $('args').replaceChildren(...Object.entries(tool.parameters).map(([key,p])=>{
+    const label=document.createElement('label'),field=document.createElement('input');
+    label.textContent=parameterName(key,p.unit,tool.name)+(p.min!=null?' · '+p.min+' to '+p.max:'')+(p.unit?' '+p.unit:'');
+    field.title='Schema field · '+key;
+    field.dataset.key=key;
+    field.type=p.type==='boolean'?'checkbox':p.type==='string'?'text':'number';
+    const value=tool.name===current.proposal.tool?current.proposal.arguments[key]:p.default;
+    if(field.type==='checkbox')field.checked=value;
+    else{
+      field.required=true;
+      if(field.type==='number')Object.assign(field,{min:p.min,max:p.max,step:p.step||'any'});
+      field.value=value??'';
+    }
+    label.append(field);return label;
+  }));
+};
+$('correct').onsubmit=handle(async()=>{
+  const args=Object.fromEntries([...$('args').querySelectorAll('input')].map(i=>[i.dataset.key,i.type==='checkbox'?i.checked:i.type==='number'?i.valueAsNumber:i.value]));
+  const run=await api('runs/'+current.id+'/correction',{revision:$('correct').dataset.revision,action:{tool:$('tool').value,arguments:args}});
+  display(run,true);$('approve').focus();
+});
+if(query.has('station')||localStorage.getItem('station'))connect().catch(notice);
+else discover();

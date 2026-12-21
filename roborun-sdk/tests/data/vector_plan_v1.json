@@ -1,0 +1,13 @@
+{
+  "schema":"roborun.vector_plan/1", "id":"path_1", "job_id":"job_1",
+  "observation_id":"obs_1", "calibration_id":"cal_1", "frame":"table",
+  "side":"right", "duration_s":1,
+  "waypoints":[
+    {"t_s":0,"xyz_m":[0.1,0,0.2],"quat_xyzw":[0,0,0,1],"confidence":0.95},
+    {"t_s":1,"xyz_m":[0.2,0,0.2],"quat_xyzw":[0,0,0,1],"confidence":0.9}
+  ],
+  "events":[{"t_s":0.5,"gripper_open":0.8}], "warnings":[],
+  "trace":[{"t_s":0,"uv_px":[100,120],"valid":true},
+           {"t_s":0.5,"uv_px":null,"valid":false},
+           {"t_s":1,"uv_px":[200,120],"valid":true}]
+}

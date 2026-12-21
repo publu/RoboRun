@@ -1,0 +1,619 @@
+"""Station-side model consent, one-shot proposals and local evidence."""
+
+import base64
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import threading
+import time
+import uuid
+
+from .vlm import ChatEndpoint
+
+FLAGS = dict(simulated=True, physical_accuracy_eligible=False)
+DATA = ["jpeg", "instruction", "tools"]
+HOOKS = ("correction", "replay", "export", "train", "eval")
+
+
+def save(path, data):
+    temp = path.with_suffix("." + uuid.uuid4().hex)
+    temp.write_text(json.dumps(data, allow_nan=False))
+    temp.replace(path)
+
+
+def schema(world):
+    tools = []
+    for name, t in world.tools.items():
+        params = {}
+        for k, v in t["parameters"].items():
+            if isinstance(v, dict):
+                params[k] = v
+            else:
+                unit, low, high = v
+                params[k] = dict(
+                    type="number",
+                    unit=unit,
+                    min=low,
+                    max=high,
+                    default=max(low, min(0, high)),
+                    step=1,
+                )
+        tools.append(
+            dict(
+                name=name,
+                label=t.get("label", name.replace("_", " ").title()),
+                description=t.get("description", t.get("frame", name)),
+                parameters=params,
+            )
+        )
+    return tools
+
+
+class ParameterBoundsError(ValueError):
+    """Only advertised fields and numeric values are safe to display."""
+
+
+def validate(tools, action):
+    if not isinstance(action, dict) or set(action) != {"tool", "arguments"}:
+        raise ValueError
+    tool = next((t for t in tools if t["name"] == action["tool"]), None)
+    args = action["arguments"]
+    if (
+        not tool
+        or not isinstance(args, dict)
+        or args.keys() != tool["parameters"].keys()
+    ):
+        raise ValueError
+    for k, v in args.items():
+        p = tool["parameters"][k]
+        types = {
+            "number": (int, float),
+            "integer": (int,),
+            "boolean": (bool,),
+            "string": (str,),
+        }
+        if type(v) not in types[p["type"]] or ("enum" in p and v not in p["enum"]):
+            raise ValueError
+        if type(v) in (int, float) and not (
+            math.isfinite(v) and p["min"] <= v <= p["max"]
+        ):
+            unit = (" " + p["unit"]) if p.get("unit") else ""
+            raise ParameterBoundsError(
+                f"{tool['name']}.{k}: {v}{unit} is outside [{p['min']}, {p['max']}]{unit}"
+            )
+
+
+def request_mode(body):
+    mode = body.get("mode", "task")
+    if (
+        mode not in ("task", "describe")
+        or type(body.get("read_only", False)) is not bool
+    ):
+        raise ValueError
+    return "describe" if body.get("read_only") else mode
+
+
+def proposal_for_run(run, parsed):
+    """Keep unsolicited tool output in the audit record only."""
+    if run["mode"] == "describe":
+        run["proposal_suppressed"] = parsed.get("proposal") is not None
+        return None
+    return parsed["proposal"]
+
+
+def parse(raw, *, mode="task"):
+    if mode == "describe":
+        # A single Markdown JSON block is display-only. Never unwrap task output.
+        block = re.fullmatch(
+            r"\s*```(?:json)?[ \t]*\r?\n(.*?)\r?\n```\s*", raw, re.S | re.I
+        )
+        if block:
+            raw = block[1]
+
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError
+        return dict(pairs)
+
+    value = json.loads(raw, object_pairs_hook=unique)
+    json.dumps(value, allow_nan=False)
+    return value
+
+
+class Agent:
+    def __init__(self, world, runs_dir):
+        self.w = world
+        self.flags = getattr(world, "flags", FLAGS)
+        world.review_agent = self
+        self.artifacts_lock = threading.Lock()
+        self.root = Path(
+            runs_dir or Path.home() / ".local/share/roborun/runs"
+        ).expanduser()
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.config = self.root / (
+            "model-" + hashlib.sha256(world.profile.encode()).hexdigest()[:16] + ".json"
+        )
+        self.model = json.loads(self.config.read_text()) if self.config.exists() else {}
+        self.status = "unchecked" if self.model else "unconfigured"
+        self.session = None
+        self.reset()
+        for path in self.root.glob("*/run.json"):
+            r = json.loads(path.read_text())
+            if r["profile"] == world.profile and r["state"] in (
+                "executing",
+                "proposed",
+            ):
+                r.update(state="interrupted")
+                save(path, r)
+
+    def reset(self):
+        self.consent = []
+        self.invalidate()
+
+    def invalidate(self, state="expired"):
+        if getattr(self, "pending", None):
+            old = dict(self.pending[0], state=state)
+            save(self.root / old["id"] / "run.json", old)
+        self.pending = None
+        self.token = uuid.uuid4().hex
+
+    def revision(self):
+        w = self.w
+        return hashlib.sha256(
+            json.dumps(
+                [w.instance, w.epoch, w.sample()["qpos"], schema(w), w.names]
+            ).encode()
+        ).hexdigest()
+
+    def endpoint(self, config, timeout):
+        url = config["endpoint"]
+        key = (
+            os.environ.get("ROBORUN_MODEL_KEY")
+            if url == os.environ.get("ROBORUN_MODEL_ENDPOINT")
+            else None
+        )
+        if (
+            not isinstance(url, str)
+            or (key and (key in url or key in config["model"]))
+            or "?" in url
+            or "#" in url
+            or not re.fullmatch(r"[\w./:-]{1,160}", config["model"])
+        ):
+            raise ValueError
+        from urllib.parse import urlsplit
+        if urlsplit(url).port == 8120:
+            raise ValueError
+        return ChatEndpoint(
+            url, config["model"], protocol=config["protocol"], key=key, timeout=timeout
+        )
+
+    def read(self, path):
+        w = self.w
+        if path in ("/v1/status", "/v1/capabilities"):
+            with w.lock:
+                s = w.get("/v1/status")
+                if self.pending and (
+                    time.monotonic() > self.pending[1]
+                    or self.pending[0]["revision"] != self.revision()
+                ):
+                    self.invalidate()
+                if not s["ok"]:
+                    self.reset()
+                return dict(
+                    s,
+                    connected=s["ok"],
+                    kind=w.kind,
+                    profile=w.profile,
+                    tools=schema(w),
+                    cameras=[
+                        dict(
+                            getattr(w, "camera_info", {}).get(
+                                n,
+                                dict(
+                                    label=n, role="primary" if i == 0 else "alternate"
+                                ),
+                            ),
+                            id=n,
+                        )
+                        for i, n in enumerate(w.names)
+                    ],
+                    sensors=w.sensors,
+                    preview_supported=callable(getattr(w, "preview", None)),
+                    stop=w.get("/v1/stop/status"),
+                    execution="running" if w.running() else "idle",
+                    pending_proposal_id=self.pending[0]["proposal_id"]
+                    if self.pending
+                    else None,
+                    revision=self.revision(),
+                    plans=True,
+                    body_move=w.kind == "rover",
+                )
+        if path == "/v1/agent/model":
+            return dict(self.model, status=self.status)
+        if path == "/v1/runs":
+            runs = []
+            for p in self.root.glob("*/run.json"):
+                r = json.loads(p.read_text())
+                if r["profile"] == w.profile:
+                    runs.append(
+                        {
+                            k: r.get(k)
+                            for k in (
+                                "proposal",
+                                "parent_id",
+                                "id",
+                                "created",
+                                "instruction",
+                                "state",
+                                "outcome",
+                                "simulated",
+                                "physical_accuracy_eligible",
+                            )
+                        }
+                    )
+            return dict(runs=sorted(runs, key=lambda r: r["created"], reverse=True))
+        match = re.fullmatch(
+            r"/v1/runs/([a-f0-9]{32})(?:/frames/(before|during|after)\.jpg)?", path
+        )
+        if match:
+            folder = self.root / match[1]
+            r = json.loads((folder / "run.json").read_text())
+            if r["profile"] != w.profile:
+                raise ValueError
+            if match[2]:
+                frame = r["frames"][match[2]]
+                data = (folder / (match[2] + ".jpg")).read_bytes()
+                if hashlib.sha256(data).hexdigest() != frame["sha256"]:
+                    raise RuntimeError
+                return data, frame["stamp"]
+            r["artifacts"] = {
+                op: json.loads((folder / (op + ".json")).read_text())
+                for op in ("export", "train", "eval")
+                if (folder / (op + ".json")).exists()
+            }
+            return r
+        match = re.fullmatch(r"/v1/cameras/([^/]+)\.jpg", path)
+        if match and match[1] in w.names:
+            return w.frame(match[1])
+        return w.get(path)
+
+    def route(self, path, b, session, client=None):
+        w = self.w
+        if b is None:
+            return self.read(path)
+        if path == "/v1/stop":
+            with w.lock:
+                stopped = w.post(path, b, client)
+                self.invalidate("aborted")
+                self.reset()
+                return stopped
+        hook = re.fullmatch(r"/v1/runs/([a-f0-9]{32})/(" + "|".join(HOOKS) + ")", path)
+        if hook:
+            if not session or session != self.session:
+                raise ValueError
+            handler = getattr(w, "run_operation", None)
+            if not handler:
+                raise ValueError
+            if hook[2] == "correction":
+                b = dict(b, _session=session)
+            return handler(hook[2], self.read("/v1/runs/" + hook[1]), b, **self.flags)
+        if not path.startswith("/v1/agent/"):
+            return w.post(path, b, client)
+        op = path[10:]
+        with w.lock:
+            if op == "session":
+                self.reset()
+                self.session = uuid.uuid4().hex
+                return dict(session=self.session)
+            if not session or session != self.session:
+                raise ValueError
+            if op == "disconnect":
+                self.reset()
+                self.session = None
+                return dict(disconnected=True)
+            if op == "model":
+                if set(b) != {"protocol", "model", "endpoint"}:
+                    raise ValueError
+                self.endpoint(b, 5)
+                self.reset()
+                save(self.config, b)
+                self.model = b
+                self.status = "unchecked"
+                return self.read(path)
+            if op == "consent":
+                self.reset()
+                if not isinstance(b["cameras"], list):
+                    raise ValueError
+                if b["cameras"]:
+                    if (
+                        b["data"] != DATA
+                        or not set(b["cameras"]) <= set(w.names)
+                        or not self.model
+                    ):
+                        raise ValueError
+                    if not self.flags["simulated"] and (
+                        len(b["cameras"]) != 1 or b.get("model") != self.model
+                        or b.get("simulated") is not False or self.status != "ready"
+                    ):
+                        raise ValueError
+                    self.consent = b["cameras"]
+                return dict(cameras=self.consent, data=DATA if self.consent else [])
+            if op in ("approve", "reject"):
+                return self.decide(op, b)
+            if op == "ask":
+                mode = request_mode(b)
+                camera = b.get("camera", w.names[0])
+                if (
+                    camera not in self.consent
+                    or not w.get("/v1/status")["ok"]
+                    or not w.get("/v1/status")["ready"]
+                    or not isinstance(b["instruction"], str)
+                    or len(b["instruction"]) > 4096
+                    or not b["instruction"].strip()
+                ):
+                    raise ValueError
+                self.invalidate()
+                revision = self.revision()
+                tools = schema(w)
+            elif op != "model/check":
+                raise ValueError
+            token = self.token
+            endpoint = self.endpoint(self.model, 120 if op == "ask" else 5)
+        if op == "model/check":
+            try:
+                ready = endpoint.raw({}, None, check=True)
+            except (RuntimeError, AttributeError):
+                ready = False
+            with w.lock:
+                if token != self.token:
+                    raise ValueError
+                self.status = "ready" if ready else "unavailable"
+                return self.read("/v1/agent/model")
+        jpeg, stamp = w.frame(camera)
+        with w.lock:
+            if token != self.token or camera not in self.consent:
+                raise ValueError
+        context = dict(
+            instruction=b["instruction"],
+            camera=camera,
+            tools=tools,
+            **self.flags,
+            response_instructions=(
+                "You are a robot planner. Respond with one JSON object only, no markdown. "
+                "For a motion command select the matching tool and provide this structure: "
+                '{"answer":"explanation","proposal":{"tool":"name from tools","arguments":{"exact parameter name":numeric_value}},"predicted_effect":"expected physical change"}. '
+                "Use the exact parameter names and units in tools. Do not claim execution. "
+                "Only for a question or unsupported command use null for proposal."
+            ),
+        )
+        if mode == "describe":
+            context["response_instructions"] = (
+                "Describe the visible scene only. Do not suggest or plan motion. "
+                "Return a JSON object with a descriptive answer string and a null proposal."
+            )
+        try:
+            raw = endpoint.raw(context, jpeg)
+        except RuntimeError:
+            with w.lock:
+                if token == self.token:
+                    self.status = "unavailable"
+            raise
+        with w.lock:
+            if (
+                token != self.token
+                or not w.get("/v1/status")["ok"]
+                or revision != self.revision()
+                or not w.get("/v1/status")["ready"]
+            ):
+                raise ValueError
+            self.status = "ready"
+            rid = uuid.uuid4().hex
+            folder = self.root / rid
+            folder.mkdir()
+            r = dict(
+                id=rid,
+                created=time.time(),
+                profile=w.profile,
+                camera=camera,
+                instruction=b["instruction"],
+                model=self.model,
+                tools=tools,
+                raw=raw,
+                mode=mode,
+                parsed=None,
+                answer=None,
+                proposal=None,
+                revision=revision,
+                state="answered",
+                outcome="unknown",
+                frames={},
+                **self.flags,
+            )
+            self.frame(r, "before", jpeg, stamp)
+            if not self.flags["simulated"]:
+                r["motion_gate"] = w.motion_gate
+            try:
+                parsed = r["parsed"] = parse(raw, mode=mode)
+                if not isinstance(parsed, dict):
+                    raise ValueError
+                action = proposal_for_run(r, parsed)
+                if not isinstance(parsed.get("answer"), str):
+                    raise ValueError
+                r["answer"] = parsed["answer"]
+                if action is None and mode == "task":
+                    r["predicted_effect"] = parsed.get("predicted_effect")
+                if action is not None:
+                    validate(tools, action)
+                    w.target(action, 1)
+                    if (
+                        not isinstance(parsed["predicted_effect"], str)
+                        or not parsed["predicted_effect"].strip()
+                    ):
+                        raise ValueError
+                    if callable(getattr(w, "preview", None)):
+                        r["preview"] = w.preview(action)
+                    r.update(
+                        proposal=action,
+                        proposal_id=uuid.uuid4().hex,
+                        predicted_effect=parsed["predicted_effect"],
+                        state="proposed",
+                    )
+            except ParameterBoundsError as exc:
+                r.update(validation_error=str(exc), state="invalid")
+            except (ValueError, KeyError, TypeError, OverflowError):
+                if r["parsed"] is None and not raw.lstrip().startswith(
+                    ("{", "[", "```")
+                ):
+                    r["answer"] = raw
+                r.update(
+                    validation_error="Expected a scene answer or one valid action within current limits.",
+                    state="invalid",
+                )
+            save(folder / "run.json", r)
+            if mode == "task" and r["proposal"]:
+                self.pending = (r, time.monotonic() + 90)
+            return r
+
+    def frame(self, r, name, data, stamp):
+        (self.root / r["id"] / (name + ".jpg")).write_bytes(data)
+        r["frames"][name] = dict(
+            url=f"/v1/runs/{r['id']}/frames/{name}.jpg",
+            stamp=stamp,
+            sha256=hashlib.sha256(data).hexdigest(),
+        )
+
+    def correct(self, parent, body):
+        """Stage a human label against current pose. Only decide can execute it."""
+        w = self.w
+        action = body["action"]
+        camera = parent["camera"]
+        with w.lock:
+            if (
+                (self.flags["simulated"] and (parent["state"] != "done" or not parent.get("approval")))
+                or (not self.flags["simulated"] and (not parent.get("proposal")
+                    or parent["state"] not in ("rejected", "blocked", "aborted")))
+                or parent["tools"] != schema(w)
+                or camera not in w.names
+                or body["_session"] != self.session
+                or not w.get("/v1/status")["ready"]
+                or body["revision"] != self.revision()
+            ):
+                raise ValueError
+            validate(schema(w), action)
+            for k, v in action["arguments"].items():
+                spec = next(t for t in parent["tools"] if t["name"] == action["tool"])[
+                    "parameters"
+                ][k]
+                if spec.get("step") and type(v) in (float, int):
+                    steps = (v - spec["min"]) / spec["step"]
+                    if abs(steps - round(steps)) > 1e-7:
+                        raise ValueError
+            w.target(action, 1)
+            self.invalidate()
+            token = self.token
+        jpeg, stamp = w.frame(camera)
+        with w.lock:
+            if token != self.token or body["revision"] != self.revision():
+                raise ValueError
+            run = dict(
+                **self.flags,
+                id=uuid.uuid4().hex,
+                created=time.time(),
+                profile=w.profile,
+                parent_id=parent["id"],
+                original=parent["proposal"],
+                instruction=parent["instruction"],
+                camera=camera,
+                tools=schema(w),
+                proposal=action,
+                proposal_id=uuid.uuid4().hex,
+                revision=body["revision"],
+                state="proposed",
+                frames={},
+                outcome="unknown",
+            )
+            folder = self.root / run["id"]
+            folder.mkdir()
+            if callable(getattr(w, "preview", None)):
+                run["preview"] = w.preview(action)
+            self.frame(run, "before", jpeg, stamp)
+            save(folder / "run.json", run)
+            self.pending = (run, time.monotonic() + 90)
+            return run
+
+    def decide(self, op, b):
+        w = self.w
+        r, expiry = self.pending or (None, 0)
+        if (
+            not r
+            or r.get("mode") == "describe"
+            or time.monotonic() > expiry
+            or b != {k: r[k] for k in ("proposal_id", "revision")}
+            or not w.get("/v1/status")["ok"]
+            or self.revision() != r["revision"]
+            or not w.get("/v1/status")["ready"]
+        ):
+            raise ValueError
+        self.pending = None
+        path = self.root / r["id"] / "run.json"
+        if not self.flags["simulated"]:
+            # A review adapter can never authorize execution. A separately
+            # commissioned station owns its independent approval and stop gates.
+            gate = w.motion_gate
+            r.update(state="rejected" if op == "reject" else "blocked", approval=False,
+                     decision=op, motion_gate=gate, outcome="no motion",
+                     feedback="Proposal rejected" if op == "reject" else
+                     "Motion refused · " + " · ".join(gate["interlocks"]))
+            save(path, r)
+            try:
+                self.frame(r, "after", *w.frame(r["camera"]))
+            except (RuntimeError, OSError, ValueError, KeyError):
+                r["feedback"] += " · Review frame unavailable"
+            save(path, r)
+            return r
+        if op == "reject":
+            r.update(state="rejected", approval=False)
+            save(path, r)
+            return r
+        plan = w.post(
+            "/v1/plans",
+            dict(provider="direct", execute=False, steps=[r["proposal"]]),
+            self.session,
+        )["plan"]
+        r.update(state="executing", approval=True, before=w.sample())
+        save(path, r)
+        w.record_camera = r["camera"]
+        task = w.post(
+            f"/v1/plans/{plan['id']}/execute", dict(approve=True), self.session
+        )["task"]
+        r["task_id"] = task["id"]
+        w.worker.submit(self.finish, r, w.records[task["id"]], path)
+        return dict(r)
+
+    def finish(self, r, record, path):
+        rows = record["rows"]
+        task = record["task"]
+        r.update(state=task["status"], measured=task.get("after"))
+        if rows:
+            mid = rows[len(rows) // 2]
+            self.frame(
+                r,
+                "during",
+                base64.b64decode(mid["front_jpeg"]),
+                mid["frame_monotonic_ns"],
+            )
+            if r.get("parent_id"):
+                record.update(
+                    parent_id=r["parent_id"],
+                    original=r["original"],
+                    corrected=r["proposal"],
+                )
+            save(path.with_name("replay.json"), dict(record, **self.flags))
+        if r["measured"]:
+            self.frame(r, "after", *self.w.frame(r["camera"], self.w.recorder))
+            if task["status"] == "done" and hasattr(self.w, "measure"):
+                r.update(self.w.measure(r))
+        save(path, r)

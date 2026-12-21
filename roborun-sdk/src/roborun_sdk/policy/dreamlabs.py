@@ -52,6 +52,7 @@ DIST = 'dreamlabs-client'
 EXTRA = 'dreamlabs'
 TESTED = '1.1.'                     # the client series this Roborun was tested with (1.1.7)
 BASE_MODEL = 'dreamlabs/dream-1-beta'
+MODEL_ALIASES = {'dream-1': BASE_MODEL, 'dream-1-beta': BASE_MODEL}
 FINE_TUNE = 'dream-1-ft:'
 SIDES = ('left', 'right')
 CHUNK_KEY = {'left': 'q_l_chunk', 'right': 'q_r_chunk'}
@@ -165,13 +166,14 @@ class DreamLabsProvider(Provider):
         self.client = None
         self._notices = []
         self._same = (None, 0)
+        self._saved_log_dir = None
+        self._set_log_dir = False
+        self._obs_error = None
 
     # ---- offline: what it needs ----------------------------------------------------------------------------------------
     def needs(self, spec):
-        model = (spec.model or '').strip()
-        if not model:
-            raise PolicyRefused(f'name the DreamLabs model: --model {BASE_MODEL}, or your fine-tune\'s '
-                                f'{FINE_TUNE}... id')
+        raw_model = (spec.model or '').strip()
+        model = MODEL_ALIASES.get(raw_model, raw_model or BASE_MODEL)
         if not installed():
             raise PolicyRefused(f"the DreamLabs provider needs pip install 'roborun-sdk[{EXTRA}]'")
         if key_source().startswith('none'):
@@ -332,7 +334,10 @@ class DreamLabsProvider(Provider):
     # ---- the run ---------------------------------------------------------------------------------------------------------
     def start(self, spec):
         if not (os.environ.get('DREAM_LOG') or os.environ.get('DREAM_LOG_DIR')):
+            self._saved_log_dir = os.environ.get('DREAM_LOG_DIR')
+            self._set_log_dir = True
             os.environ['DREAM_LOG_DIR'] = str(Path(spec.log_dir) / 'dreamlabs-log')
+        self._obs_error = None
         from .._optional import require
         dream = require('dream', EXTRA)
         version = client_version() or getattr(dream, '__version__', '?')
@@ -385,7 +390,13 @@ class DreamLabsProvider(Provider):
         return out
 
     def observe(self, obs):
-        self.client.set_observation(self._frames(obs), self._state(obs), timestamp=float(obs.t))
+        d = self.errors
+        try:
+            self.client.set_observation(self._frames(obs), self._state(obs), timestamp=float(obs.t))
+            self._obs_error = None
+        except d.DreamObservationError as exc:
+            self._obs_error = exc
+            raise
 
     def _commanded(self, obs):
         out = {}
@@ -398,6 +409,9 @@ class DreamLabsProvider(Provider):
         return out
 
     def act(self, obs):
+        if self._obs_error is not None:
+            exc, self._obs_error = self._obs_error, None
+            raise ProviderError(f'DreamLabs refused the observation: {exc}', code='bad_observation') from None
         d = self.errors
         try:
             with warnings.catch_warnings(record=True) as seen:
@@ -440,11 +454,17 @@ class DreamLabsProvider(Provider):
         if not isinstance(action, dict):
             raise ProviderError('DreamLabs answered no action', retryable=True, retry_after_s=0.5, code='no_action')
         per_key = action.get('per_key') if isinstance(action.get('per_key'), dict) else {}
+        prefer_per_key = self.model.startswith(FINE_TUNE)
         rows = {}
         for side in self.drive:
-            table = action.get(CHUNK_KEY[side])
-            if table is None:
+            if prefer_per_key:
                 table = _from_parts(per_key, *self.action_parts[side])
+                if not table:
+                    table = action.get(CHUNK_KEY[side])
+            else:
+                table = action.get(CHUNK_KEY[side])
+                if table is None:
+                    table = _from_parts(per_key, *self.action_parts[side])
             rows[side] = _plain_rows(table)
         timing = {}
         try:
@@ -452,8 +472,8 @@ class DreamLabsProvider(Provider):
         except Exception:
             pass
         meta = dict(provider_ms=timing.get('serve_infer_ms'), gateway_ms=timing.get('gateway_ms'),
-                    request_bytes=timing.get('request_bytes'), response_bytes=timing.get('response_bytes'),
-                    session_id=_session(self.client))
+                    network_ms=timing.get('network_ms'), request_bytes=timing.get('request_bytes'),
+                    response_bytes=timing.get('response_bytes'), session_id=_session(self.client))
         return Chunk(rows, hz=self.action_hz, meta=meta)
 
     def refill_due(self, executed, remaining):
@@ -467,11 +487,18 @@ class DreamLabsProvider(Provider):
                 pass
 
     def close(self):
-        if self.client is not None:
-            try:
+        try:
+            if self.client is not None:
                 self.client.close()
-            except Exception:
-                pass
+        except Exception:
+            pass
+        finally:
+            if self._set_log_dir:
+                if self._saved_log_dir is None:
+                    os.environ.pop('DREAM_LOG_DIR', None)
+                else:
+                    os.environ['DREAM_LOG_DIR'] = self._saved_log_dir
+                self._set_log_dir = False
 
 
 def _reason(exc):

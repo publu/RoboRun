@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-dashboard>
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<meta name="referrer" content="no-referrer"><title>RoboRun · Workspace</title>
+<link rel="stylesheet" href="/ui/dashboard.css">
+<script defer src="/ui/local-robot.js"></script><script defer src="/ui/dashboard.js"></script>
+</head>
+<body>
+<header><div class="bar">
+<strong><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path fill="currentColor" d="M1 4h16l9 10-9 10H1l9-10zm7 4 5 6-5 6h7l6-6-6-6z" fill-rule="evenodd"/></svg>RoboRun</strong>
+<button id="robot">Robot · Offline</button><button id="model">Model · Offline</button>
+<button id="stop" disabled>■ STOP</button></div></header>
+<main>
+<div id="notice" role="status"></div>
+<div id="fresh"></div>
+<section id="connect">
+<small>01 / Station</small><h1>Connect a robot</h1>
+<div id="stations" aria-live="polite"></div>
+<div class="row"><button id="scan">Find stations</button><button id="sim" class="primary">Try in MuJoCo</button><button id="own">Connect my robot</button></div>
+<p class="hint">For physical review, run <code>roborun dashboard --t701</code> on the camera host with the SDK cameras extra. Motor control stays local.</p>
+<div id="setup" hidden><p>Install in a fresh Python 3.12 environment, then run the station and dashboard in separate terminals.</p>
+<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl' mujoco==3.17.0
+roborun sim <span id="kind">arm</span>
+roborun dashboard</pre>
+<label>Simulation <select id="world"><option>arm</option><option>rover</option></select></label></div>
+<p id="custom" hidden>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
+<p hidden id="network">Allow Local Network Access in your browser’s site settings. Check the station URL and make sure the station is running, then retry.</p>
+<form id="station"><label>Station URL<input type="url" required id="url"></label><button class="primary">Connect</button></form>
+</section>
+<section id="monitor" hidden>
+<div class="row"><h1 id="hardwareProfile"></h1><small>Hardware</small></div>
+<p>Read-only status · No agent session. Camera images are withheld without verified byte-bound attestations. Motion controls are unavailable.</p>
+<div id="arms"></div><p id="cameraList"></p>
+</section>
+<div id="work" hidden>
+<div class="row"><h1 id="profile"></h1><small id="badge"></small><span id="motion"></span></div>
+<section id="gate" hidden><strong>Motion blocked</strong><div id="reasons"></div>
+<details><summary>Encoder checks &amp; on-site recovery</summary><div id="diagnosis"></div><ol id="recovery"></ol></details></section>
+<div class="grid">
+<div>
+<section class="view"><div class="row"><label>Camera <select id="camera"></select></label></div>
+<img id="image" alt="Current camera view" hidden>
+<div id="capture"></div><div id="sensors"></div></section>
+<details><summary>Available actions</summary><div id="tools"></div></details>
+</div>
+<div>
+<details id="config" open><summary>02 / Connect a model</summary>
+<button id="localModel">Use local Qwen3-VL-2B</button><form id="settings"><label>Protocol<select id="protocol"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
+<label>Full inference URL<input id="endpoint" type="url" required placeholder="http://127.0.0.1:18080/v1/chat/completions"></label>
+<label>Model ID<input id="name" required autocomplete="off"></label>
+<p>For authentication set ROBORUN_MODEL_ENDPOINT and ROBORUN_MODEL_KEY on the station. Never paste keys here.</p>
+<button>Save &amp; check</button></form></details>
+<section><small>03 / Task</small>
+<label class="share"><input type="checkbox" id="consent"><span id="sharing"></span></label>
+<form id="task"><label>Instruction or question<textarea id="instruction" rows="2" placeholder="Describe what you want to do"></textarea></label>
+<div class="row"><button class="primary" id="ask">Propose task</button><button type="button" id="scene">Ask about scene</button></div></form>
+<div id="answer" aria-live="polite"></div>
+<div id="decision" hidden><button class="primary" id="approve">Approve</button> <button id="reject">Reject</button></div>
+</section>
+</div></div>
+<section id="result" tabindex="-1" aria-label="Run detail" hidden><div class="row"><h2>Run detail</h2><small id="scope"></small></div><div class="grid"><div><small>Requested</small><p id="requested"></p></div><div><small>Measured outcome</small><p id="measured"></p></div></div>
+<div id="review" hidden>
+<div id="frames"></div><p id="tracking"></p>
+<div class="row"><button id="replay">Replay</button><button id="take">Teach a correction</button></div>
+<div id="player" hidden><img id="recorded" alt="Recorded camera frame"><label>Replay timeline<input type="range" id="timeline" min="0" value="0"></label><p id="metrics"></p></div>
+<form id="correct" hidden><p>Correct from the current robot pose. Check the live camera before approval.</p>
+<label>Action <select id="tool"></select></label><div id="args"></div><button>Review correction</button></form>
+<div id="learning" hidden><h2>DAgger correction</h2><p id="pair"></p>
+<div class="row"><button id="export">Export LeRobot v2.1</button><button id="train">Train offline policy</button><button id="eval">Evaluate candidate</button></div>
+<p id="report"></p></div>
+<p role="status" id="progress"></p></div></section>
+<section><div class="row"><h2>Recent runs</h2><a id="history" hidden href="/history">Robot history</a></div><div id="runs"></div><p class="hint">Local vector2video renders a plan with FK. Video2vector, hosted policies and remote training require separate private access. This workspace never starts a paid training job.</p></section>
+</div></main></body></html>

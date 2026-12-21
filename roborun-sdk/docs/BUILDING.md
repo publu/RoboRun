@@ -78,8 +78,7 @@ generated); the robot runtime, its logs and recordings in `~/roborun/robot/runti
 
 ## Sign in and keys
 
-Every robot needs a Roborun key (`rr_live_...`, or `rr_test_...`). Roborun is invite-only: if you don't have one, email
-support@roborun.dev.
+Hosted access requires email verification at [sign-in](https://app.roborun.app/login) and device approval. Local simulation and review work without a hosted account.
 
 - `roborun login` prints `Open https://app.roborun.app/device?code=XXXX-XXXX and approve this computer.` and exits. Once the
   link is approved, the next `roborun up` saves a new key in `~/.config/roborun/token` (and waits for the approval if it has
@@ -638,19 +637,26 @@ recording and a dataset episode when this robot records its tasks, the viewer an
 
 ```sh
 roborun policy providers                                          # the installed providers
-roborun policy check --provider my_policy.py:Sway --arms left     # offline: does it fit this robot? nothing sent, nothing moves
+roborun policy check --provider my_policy.py:Sway --arms left     # local check (reads your running robot's station and cameras; sends nothing to the network)
 roborun policy run --provider my_policy.py:Sway --arms left --seconds 20 --prompt "sway the wrist"
 roborun policy run --provider my_policy.py:Sway --shadow --arms left    # asks the policy, moves nothing, reports what it would do
 roborun policy runs                                               # past runs
 ```
 
 ```python
+from roborun_sdk.client import Robot
 from roborun_sdk import policy
 
+# Same Robot client as the hosted API — switch providers by changing one argument:
+robot = Robot().with_policy('my_policy.py:Sway')
+task = robot.run('sway the wrist', arm='left', seconds=20)
+preview = robot.run('sway the wrist', mode='preview', arm='left', seconds=20)  # shadow mode: moves nothing
+
+# Or use roborun_sdk.policy directly:
 result = policy.run('my_policy.py:Sway', prompt='sway the wrist', arms='left', seconds=20)
 result.task_id, result.status, result.stop_reason, result.summary
 run = policy.start(MyPolicy(), prompt='wave', arms='left', seconds=60)   # in the background: run.stop(), run.wait(), run.events()
-policy.check('my_policy.py:Sway', arms='left')                          # offline
+policy.check('my_policy.py:Sway', arms='left')                          # local check (sends nothing)
 ```
 
 Ctrl-C, `roborun stop`, the page's Stop and the viewer's Stop all end a run; the arms settle where they are and the record
@@ -664,9 +670,8 @@ late to start moving on its own.
 Policy runs in simulation use `roborun up --sim <scene>` (after `roborun down`): `roborun policy run` then drives the
 simulated arms on the robot's own station and reads the simulated cameras on the robot's camera socket, and the run's
 records stay in the simulation's copy of the runtime (see [What is recorded, and where](#what-is-recorded-and-where)).
-A bare `roborun sim` (station on 8191, cameras on `sim-camera.sock`) is not a target for a policy run: `roborun policy
-run` has no station or camera socket option, so it always uses this robot's own station and cameras, and with the live
-robot up those are the real arms.
+To target a bare `roborun sim` (station on 8191, cameras on `sim-camera.sock`) instead, pass `--sim` (or explicit
+`--station URL` and `--camera-socket PATH`) to `roborun policy check` or `roborun policy run`.
 
 ### A provider
 
@@ -783,13 +788,26 @@ DreamLabs account, keys, models and terms, see DreamLabs' own documentation.
 pip install 'roborun-sdk[dreamlabs]'           # DreamLabs' client, plus numpy and OpenCV for the face blur
 # set up your DreamLabs credentials as DreamLabs documents them: DREAM_API_KEY (and the DREAM_*_URL variables),
 # or the file ~/.dreamlabs/credentials ($DREAM_CREDENTIALS names another)
-roborun policy check --provider dreamlabs --model dreamlabs/dream-1-beta              # offline; says where the key comes from
-roborun policy run --provider dreamlabs --model dreamlabs/dream-1-beta --shadow --prompt "fold the towel"
-roborun policy run --provider dreamlabs --model dreamlabs/dream-1-beta --prompt "fold the towel" --seconds 60
+roborun policy check --provider dreamlabs                                   # local check (defaults to dreamlabs/dream-1-beta; sends nothing)
+roborun policy run --provider dreamlabs --shadow --prompt "fold the towel"
+roborun policy run --provider dreamlabs --prompt "fold the towel" --seconds 60
 ```
 
-From Python: `policy.run('dreamlabs', model='dreamlabs/dream-1-beta', prompt=..., consent=True)`;
-[examples/dreamlabs_policy.py](../examples/dreamlabs_policy.py) has check, shadow and run.
+From Python, switch between DreamLabs and Roborun's hosted API on the same `Robot` client:
+
+```python
+from roborun_sdk.client import Robot
+
+robot = Robot().with_policy('dreamlabs', consent=True)   # defaults to dreamlabs/dream-1-beta
+task = robot.run('fold the towel', seconds=60)           # or mode='preview' for a shadow run
+
+# Switch back to Roborun's hosted API:
+task = Robot().run('fold the towel')
+```
+
+You can also call `policy.run('dreamlabs', model='dreamlabs/dream-1-beta', prompt=..., consent=True)` directly;
+[examples/dreamlabs_policy.py](../examples/dreamlabs_policy.py) has check, shadow and run. Leaving `--model` / `model=`
+empty (or passing `dream-1` / `dream-1-beta`) defaults to `dreamlabs/dream-1-beta`.
 
 **What it runs on.** The base model `dreamlabs/dream-1-beta` runs on two YAM arms with grippers and three cameras: `top`
 (DreamLabs' `overhead`), `left` (`wrist_l`) and `right` (`wrist_r`). It reads both arms' joints, grippers and tool poses, so it
@@ -858,8 +876,10 @@ runs only when you ask for it:
 pip install 'roborun-sdk[dreamlabs-data]'
 roborun dreamlabs export --episodes last:20             # writes a folder; sends nothing
 roborun dreamlabs upload ~/.config/roborun/dreamlabs/exports/<time> --name towels-v1   # shows what and where, then asks
-roborun dreamlabs finetune --dataset ds_... --suffix towels                             # asks, then queues the job
+roborun dreamlabs finetune --dataset ds_... --suffix towels                             # asks, then queues the job (--steps, --lr, --use-eef, --resume-from)
 roborun dreamlabs status ftj_...                                                         # once ready: the model's id
+roborun dreamlabs models --sync                                                          # list your DreamLabs models and sync fine-tune embodiments locally
+roborun dreamlabs datasets                                                               # list datasets in your DreamLabs account
 roborun policy run --provider dreamlabs --model dream-1-ft:... --prompt "fold the towel"
 ```
 
@@ -872,7 +892,9 @@ roborun policy run --provider dreamlabs --model dream-1-ft:... --prompt "fold th
   episodes and cameras. `--yes` skips the question. Uploads and jobs are listed in `dreamlabs-uploads.jsonl` in the Roborun
   home (on this computer only).
 - `status` shows a job or a dataset. Once a fine-tune is ready, Roborun remembers which arms it was trained on, so
-  `--model dream-1-ft:...` runs on those arms. On another computer, pass `--option embodiment=<export>/embodiment.json`.
+  `--model dream-1-ft:...` runs on those arms. On another computer (or for fine-tunes trained outside Roborun), run
+  `roborun dreamlabs models --sync` or pass `--option embodiment=<export>/embodiment.json`.
+- `models` and `datasets` list the models and uploaded datasets in your DreamLabs account (`--json` for scripts).
 
 ## Arm profile from a URDF
 

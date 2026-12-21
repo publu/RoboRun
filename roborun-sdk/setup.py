@@ -11,7 +11,7 @@ from setuptools import setup
 from setuptools.command.build_py import build_py
 
 HERE = Path(__file__).resolve().parent
-DOCS = (("README.md", ""), ("docs/*.md", "docs"), ("examples/*.py", "examples"), ("examples/*.md", "examples"))
+DOCS = (("tests/data/vector_plan_v1.json", "tests/data"), ("README.md", ""), ("docs/*.md", "docs"), ("examples/*.py", "examples"), ("examples/*.md", "examples"))
 
 
 class build_py_with_docs(build_py):

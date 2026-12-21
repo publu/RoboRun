@@ -11,10 +11,29 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.2
+
+The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped frames and keeps evidence after reconnect. T701 review has no motor transport. Use the attached SDK and station wheels together. Older timestamp-based versions sort above 0.1.2, so use exact pins or the current installer.
+
 ## Unreleased
 
 **Added**
 
+- Local telemetry & history review (`roborun_sdk.history`, `app.roborun.app/history`, `roborun view`, `Robot.history()`,
+  `Robot.task_telemetry()`, `Robot.recent_telemetry()`): every policy run writes structured prompt, motor heating (°C and
+  thermal state), joint/tool XYZ positioning, and camera recording telemetry to `telemetry.json` and the task record
+  (outside sqlite). `local_proxy` exposes `GET /v1/history`, `GET /v1/history/{id}`,
+  `GET /v1/history/{id}/frames/{camera}/{frame}.jpg`, `GET /v1/tasks/{id}/telemetry`, and `GET /v1/telemetry/recent`
+  directly from local files for both `app.roborun.app/history` and `roborun view`.
+- `Robot.with_policy()` and `Robot.check_policy()` let programs switch between Roborun's hosted API, DreamLabs
+  (`provider='dreamlabs'`), and custom policies on the same `Robot` client with the same `Task` return shape, `mode='preview'`
+  shadow runs, Stop, limits, recordings, and datasets.
+- DreamLabs provider ergonomics & reliability: `dreamlabs` now defaults `--model` / `model=` to `dreamlabs/dream-1-beta`
+  (and accepts `dream-1` / `dream-1-beta` aliases), prefers `per_key` action parts for `dream-1-ft:` fine-tunes, restores
+  `DREAM_LOG_DIR` on `close()`, logs `gateway_ms` and `network_ms` in `requests.jsonl`, refreshes a cold session's expired
+  first chunk before taking the lease, and exposes `roborun policy --sim`, `--station`, and `--camera-socket` plus
+  `roborun dreamlabs models [--sync]`, `roborun dreamlabs datasets`, and `finetune` hyperparameters (`--lr`, `--use-eef`,
+  `--lr-schedule`, `--resume-from`, `--base-share`). `policy` and `dreamlabs` are now listed in `roborun --help`.
 - Camera cards (`robot.yaml` `card:` and `roborun_sdk.camera_card.outbound()`) now accept optional `description` (up to
   400 characters) and `fingers` (up to 200 characters) so custom cameras and wrist grippers describe themselves accurately
   to the motion service.
@@ -88,6 +107,7 @@ Releases before 0.1.20261121012822 were put together from the source history and
 
 **Changed**
 
+- `Robot.tasks` now returns up to 30 recent tasks by default. Pass `limit=10` to retain the previous page size.
 - Data sync: when the API names a data store this robot has not synced to (`GET /v1/health` `store`), the robot uploads its
   history again, once. It asks at most every 10 minutes; an API that names no store, or does not answer, changes nothing.
 - `card` is now a reserved key in a `robot.yaml` camera entry: it is the camera's card section. A camera class of your own
@@ -124,6 +144,9 @@ Releases before 0.1.20261121012822 were put together from the source history and
   the default) or a wrist camera, `left` or `right`, which plans its own arm. `POST /v1/tasks` takes the same `camera`,
   and a task names its camera. The field is sent only when you give it, so a request without it is the same as before;
   a robot whose runtime predates it refuses the field.
+- `Robot.start` and `Robot.run` also take optional `provider=`, `model=`, `options=`, `consent=`, and `seconds=` to run a
+  local or remote policy (such as `provider='dreamlabs'`) through the same `Robot` interface and `Task` shape; leaving
+  `provider=None` (or passing `provider='roborun'`) calls `POST /v1/tasks` as before.
 - `Robot.start` and `Robot.run` take `marks=`: boxes `[x0, y0, x1, y1]` in the pixels of `frame('top')` for the object to
   pick (`target`) and where it goes (`place`). Use them when look-alikes stand together: the robot takes the marked object
   instead of choosing among them. `POST /v1/tasks` takes the same `marks`, and a task names its marks. The field is sent

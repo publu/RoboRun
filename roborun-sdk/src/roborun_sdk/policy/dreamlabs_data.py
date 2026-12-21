@@ -3,8 +3,10 @@ your own DreamLabs account to fine-tune a model you then run through Roborun.
 
     roborun dreamlabs export [--episodes all|last:N|<task ids or episode numbers>] [--out DIR] [--dataset ROOT]
     roborun dreamlabs upload DIR --name NAME [--yes]
-    roborun dreamlabs finetune --dataset ds_... --suffix NAME [--steps N] [--yes]
+    roborun dreamlabs finetune --dataset ds_... --suffix NAME [--steps N] [--lr LR] [--use-eef] [--yes]
     roborun dreamlabs status [JOB_OR_DATASET_ID]
+    roborun dreamlabs models [--sync] [--json]
+    roborun dreamlabs datasets [--json]
 
 export reads this robot's LeRobot dataset and writes, under DIR (default <Roborun home>/dreamlabs/exports/<time>/):
 
@@ -69,8 +71,15 @@ def _jaw_range(model):
         from roborun_station.core import metal_spec
         s = metal_spec()
         return (s.jaw_closed, s.jaw_open)
-    if model in ('yam', 'maker_arm'):
+    if model in ('yam', 'yam_pro', 'yam_ultra', 'big_yam', 'maker_arm'):
         return (0.0, 1.0)
+    if model:
+        try:
+            from ..arms import catalog
+            if model in catalog():
+                return (0.0, 1.0)
+        except Exception:
+            pass
     return None
 
 
@@ -407,7 +416,8 @@ def _upload_entry(dataset):
     return None
 
 
-def finetune(dataset, suffix, *, steps=None, yes=False, ask=None, say=print):
+def finetune(dataset, suffix, *, steps=None, learning_rate=None, use_eef=None, lr_schedule=None, resume_from=None,
+             base_share=None, yes=False, ask=None, say=print):
     """Queue a fine-tuning job in your DreamLabs account on an uploaded dataset (by id or name)."""
     entry = _upload_entry(dataset)
     dream = _dream()
@@ -415,18 +425,106 @@ def finetune(dataset, suffix, *, steps=None, yes=False, ask=None, say=print):
     name = dataset
     if dataset.startswith('ds_'):
         name = client.get_dataset_status(dataset).name
+    extras = []
+    if steps is not None:
+        extras.append(f'{steps} steps')
+    if learning_rate is not None:
+        extras.append(f'lr={learning_rate}')
+    if use_eef:
+        extras.append('use_eef=true')
+    if resume_from:
+        extras.append(f'resume_from={resume_from}')
     say(f'This asks DreamLabs to fine-tune Dream-1 on {name} in your DreamLabs account'
-        + (f' ({steps} steps)' if steps else '') + '. DreamLabs\' own terms apply to it.')
+        + (f' ({", ".join(extras)})' if extras else '') + '. DreamLabs\' own terms apply to it.')
     if not yes:
         if ask is None:
             raise ExportError('finetune needs your yes: run it in a terminal, or add --yes; nothing was sent')
         if str(ask('Queue this fine-tuning job? [y/N] ') or '').strip().lower() not in ('y', 'yes'):
             raise ExportError('not agreed: nothing was sent')
-    job = client.finetune(name, suffix, steps=steps)
+    kw = dict(steps=steps)
+    for k, v in (('learning_rate', learning_rate), ('use_eef', use_eef), ('lr_schedule', lr_schedule),
+                 ('resume_from', resume_from), ('base_share', base_share)):
+        if v is not None:
+            kw[k] = v
+    job = client.finetune(name, suffix, **kw)
     _log(dict(kind='finetune', job_id=job.get('id'), dataset_name=name, status=job.get('status'),
               embodiment_config=(entry or {}).get('embodiment_config'), roborun=(entry or {}).get('roborun')))
     say(f"queued: {job.get('id')} ({job.get('status')}). Check it with: roborun dreamlabs status {job.get('id')}")
     return job
+
+
+def _as_dict(item):
+    if isinstance(item, dict):
+        return dict(item)
+    if hasattr(item, '_asdict'):
+        return dict(item._asdict())
+    if hasattr(item, '__dict__'):
+        return {k: v for k, v in vars(item).items() if not k.startswith('_')}
+    return {'value': item}
+
+
+def models(*, sync=False, as_json=False, say=print):
+    """List the models available in your DreamLabs account. With sync=True, save any fine-tune's embodiment config
+    locally so `roborun policy run --provider dreamlabs --model dream-1-ft:...` runs it without needing embodiment.json."""
+    dream = _dream()
+    client = dream.DreamClient()
+    rows = [_as_dict(m) for m in (client.get_models() or ())]
+    synced = []
+    if sync:
+        embs = {}
+        try:
+            for e in client.get_embodiments() or ():
+                ed = _as_dict(e)
+                if ed.get('name') and isinstance(ed.get('embodiment_config'), dict):
+                    embs[ed['name']] = ed['embodiment_config']
+        except Exception:
+            pass
+        for row in rows:
+            mid = row.get('id') or ''
+            if not str(mid).startswith('dream-1-ft:'):
+                continue
+            cfg = row.get('embodiment_config')
+            if not isinstance(cfg, dict):
+                cfg = embs.get(row.get('embodiment'))
+            if isinstance(cfg, dict):
+                remember_model(mid, dict(embodiment_config=cfg, synced_from='dreamlabs',
+                                         embodiment=row.get('embodiment')))
+                synced.append(mid)
+    if as_json:
+        say(json.dumps(dict(models=rows, synced=synced) if sync else rows, indent=1, default=str))
+        return rows
+    if not rows:
+        say('no models returned by DreamLabs')
+        return rows
+    for row in rows:
+        mid = row.get('id') or '?'
+        emb = row.get('embodiment') or '-'
+        cams = ','.join(row.get('cameras') or ()) or '-'
+        state = 'servable' if row.get('servable', True) else 'not servable'
+        say(f'{mid}  embodiment={emb}  cameras={cams}  ({state})')
+    if synced:
+        say(f"synced {len(synced)} fine-tune model(s) for local runs: {', '.join(synced)}")
+    return rows
+
+
+def datasets(*, as_json=False, say=print):
+    """List the datasets in your DreamLabs account."""
+    dream = _dream()
+    client = dream.DreamClient()
+    rows = [_as_dict(d) for d in (client.get_datasets() or ())]
+    if as_json:
+        say(json.dumps(rows, indent=1, default=str))
+        return rows
+    if not rows:
+        say('no datasets in your DreamLabs account')
+        return rows
+    for row in rows:
+        did = row.get('id') or '?'
+        name = row.get('name') or ''
+        st = row.get('status') or ''
+        eps = row.get('episodes')
+        say(f"{did}  {name}  {st}" + (f'  ({eps} episodes)' if eps is not None else ''))
+    return rows
 
 
 def status(what=None, *, say=print):
@@ -482,12 +580,22 @@ def cmd(a):
             upload(a.dir, a.name, yes=a.yes, ask=_ask())
             return 0
         if a.dreamlabs_cmd == 'finetune':
-            finetune(a.dataset, a.suffix, steps=a.steps, yes=a.yes, ask=_ask())
+            finetune(a.dataset, a.suffix, steps=a.steps, learning_rate=a.lr,
+                     use_eef=(True if a.use_eef else None), lr_schedule=a.lr_schedule,
+                     resume_from=a.resume_from, base_share=a.base_share, yes=a.yes, ask=_ask())
+            return 0
+        if a.dreamlabs_cmd == 'models':
+            models(sync=a.sync, as_json=a.json)
+            return 0
+        if a.dreamlabs_cmd == 'datasets':
+            datasets(as_json=a.json)
             return 0
         status(a.id)
         return 0
     except MissingExtra as exc:
-        return _fail(exc if f'[{EXTRA}]' in str(exc) else f"{exc} (this needs pip install 'roborun-sdk[{EXTRA}]')")
+        extra = 'dreamlabs' if a.dreamlabs_cmd in ('models', 'datasets', 'status') else EXTRA
+        return _fail(exc if f'[{extra}]' in str(exc) or f'[{EXTRA}]' in str(exc) else
+                     f"{exc} (this needs pip install 'roborun-sdk[{extra}]')")
     except ExportError as exc:
         return _fail(exc)
     except Exception as exc:
@@ -499,9 +607,9 @@ def cmd(a):
 
 
 def add_parser(sub):
-    p = sub.add_parser('dreamlabs', help='DreamLabs: export your episodes in their dataset format; upload and fine-tune in '
-                                         'your own DreamLabs account (only when you ask)')
-    ps = p.add_subparsers(dest='dreamlabs_cmd', metavar='export|upload|finetune|status', required=True)
+    p = sub.add_parser('dreamlabs', help='DreamLabs: export episodes, upload/fine-tune, list models and datasets in your '
+                                         'DreamLabs account')
+    ps = p.add_subparsers(dest='dreamlabs_cmd', metavar='export|upload|finetune|status|models|datasets', required=True)
     s = ps.add_parser('export', help='write episodes of this robot\'s dataset in the format DreamLabs accepts (sends nothing)')
     s.add_argument('--episodes', default='all', help='all, last:N, or task ids / episode numbers, comma-separated')
     s.add_argument('--out', help='an empty folder (default: <Roborun home>/dreamlabs/exports/<time>)')
@@ -514,9 +622,19 @@ def add_parser(sub):
     s.add_argument('--dataset', required=True, help='ds_... or the dataset\'s name')
     s.add_argument('--suffix', required=True, help="the end of the new model's id (a-z, 0-9, -)")
     s.add_argument('--steps', type=int, help='training steps (DreamLabs\' default when left out)')
+    s.add_argument('--lr', type=float, help='learning rate (optional)')
+    s.add_argument('--use-eef', action='store_true', help='include end-effector pose features in fine-tuning')
+    s.add_argument('--lr-schedule', help='learning-rate schedule name (optional)')
+    s.add_argument('--resume-from', help='existing fine-tune model id to resume from (optional)')
+    s.add_argument('--base-share', type=float, help='base-data mixing share (optional)')
     s.add_argument('--yes', action='store_true', help='do not ask')
     s = ps.add_parser('status', help='a job or a dataset as DreamLabs holds it; with nothing, this computer\'s uploads')
     s.add_argument('id', nargs='?')
+    s = ps.add_parser('models', help='list models in your DreamLabs account (--sync saves fine-tune embodiments locally)')
+    s.add_argument('--sync', action='store_true', help='save fine-tune embodiment configs locally so `roborun policy run` can run them')
+    s.add_argument('--json', action='store_true')
+    s = ps.add_parser('datasets', help='list uploaded datasets in your DreamLabs account')
+    s.add_argument('--json', action='store_true')
     p.set_defaults(func=cmd)
-    for name in ('export', 'upload', 'finetune', 'status'):
+    for name in ('export', 'upload', 'finetune', 'status', 'models', 'datasets'):
         ps.choices[name].set_defaults(func=cmd)

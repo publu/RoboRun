@@ -1,0 +1,48 @@
+<mujoco model="simulated polar arm">
+  <option timestep=".002" integrator="implicitfast" cone="elliptic"/>
+  <default>
+    <joint damping="2" armature=".04"/>
+    <geom type="box" density="400" rgba=".17 .35 .68 1"/>
+    <position kp="1500" kv="60"/>
+  </default>
+  <worldbody>
+    <light pos="0 -.3 1.3"/>
+    <geom type="plane" size="1 1 .1" rgba=".68 .68 .65 1"/>
+    <camera name="front" pos=".32 -.85 .49" xyaxes="1 0 0 0 .4 .916"/>
+    <camera name="top" pos=".32 0 .97"/>
+    <body name="tower" gravcomp="1">
+      <joint name="yaw" axis="0 0 1" range="-80 80"/>
+      <geom size=".045 .045 .19" pos="0 0 .19"/>
+      <body pos=".35 0 .4" gravcomp="1">
+        <joint name="reach" type="slide" axis="1 0 0" range="-.13 .17"/>
+        <geom size=".27 .027 .024" pos="-.18 0 0"/>
+        <body name="hand" pos="0 0 -.19" gravcomp="1">
+          <joint name="lift" type="slide" axis="0 0 1" range="-.098 .1"/>
+          <geom size=".016 .016 .16" pos="0 0 .16" contype="0" conaffinity="0"/>
+          <geom size=".024 .084 .015" rgba=".2 .2 .2 1"/>
+          <camera name="wrist" pos=".082 0 -.012" xyaxes="0 1 0 -.93 0 .37" fovy="80"/>
+          <site name="tcp" pos="0 0 -.073" size=".002"/>
+          <body pos="0 .057 -.055" gravcomp="1">
+            <joint name="a" type="slide" axis="0 -1 0" range="0 .04"/>
+            <geom name="pad_a" size=".021 .007 .042" friction="2 .01 .001" rgba=".24 .24 .24 1"/>
+          </body>
+          <body pos="0 -.057 -.055" gravcomp="1">
+            <joint name="b" type="slide" axis="0 1 0" range="0 .04"/>
+            <geom name="pad_b" size=".021 .007 .042" friction="2 .01 .001" rgba=".24 .24 .24 1"/>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="object" pos=".35 0 .031">
+      <freejoint/>
+      <geom size=".03 .03 .03" rgba=".95 .08 .04 1"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position joint="yaw"/>
+    <position joint="reach"/>
+    <position joint="lift"/>
+    <position joint="a"/>
+    <position joint="b"/>
+  </actuator>
+</mujoco>

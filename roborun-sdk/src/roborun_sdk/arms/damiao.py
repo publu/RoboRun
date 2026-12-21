@@ -68,9 +68,9 @@ class DamiaoArm(MitCanArm):
         return motor.name, Reading(pos, vel, torque, float(max(d[6], d[7])), fault, status == 1)
 
     # -- position-force jaw --------------------------------------------------------------------------------------
-    def _mit(self, motor, position, kp, kd):
+    def _mit(self, motor, position, kp, kd, velocity=0.0):
         if motor.name not in self._pos_force:
-            return super()._mit(motor, position, kp, kd)
+            return super()._mit(motor, position, kp, kd, velocity)
         share = 0.0 if kp <= 0 or motor.kp <= 0 else min(1.0, kp / motor.kp)      # the stiffness ramp eases the current in
         current = self._pos_force_current(motor) * share
         speed = float(motor.spec.get('pos_force_speed', 2.0))

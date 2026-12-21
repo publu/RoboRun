@@ -1,0 +1,131 @@
+# RoboRun dashboard
+
+The local dashboard runs on your computer. Start with simulation. It does not require an account or a hosted model. The hosted app at app.roborun.app will use the same built interface when that release is published.
+
+## Install and launch
+
+Use a fresh Python 3.12 environment with a working MuJoCo graphics backend (EGL on Linux).
+
+```sh
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl' mujoco==3.17.0
+```
+
+With the two 0.1.2 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.2' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
+
+For offline use, prepare a complete wheelhouse on a connected machine with the same OS, architecture and Python version. Include both release wheels and every transitive dependency. Transfer the resulting directory to the offline computer.
+
+```sh
+# Connected computer
+python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.2' mujoco==3.17.0
+# Offline computer
+python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.2' mujoco==3.17.0
+```
+
+The optional local model needs its own dependencies and weight files.
+
+Run one station in a terminal. Pick the arm on port 18120 or the rover on 18121.
+
+```sh
+roborun sim arm
+# Alternatively
+roborun sim rover
+```
+
+Run `roborun dashboard` in another terminal and open http://127.0.0.1:18130/ . Choose **Try in MuJoCo**, select the station, then **Connect**. Verify the Simulation badge and a live image. The camera selector lists every view. If stale, restart the simulation and press Robot, then Connect.
+
+### Your own project
+
+For example, save this as `cart.py` in your project. The names on the left are public. Those on the right select real simulated cameras and primitives. More complex embodiments can subclass World and supply their own physics, target validation, sampling and outcome measurement.
+
+```python
+import os
+import sys
+from types import SimpleNamespace
+
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("MUJOCO_GL", "egl")
+from roborun_sdk.sim_station import World, serve
+
+scene = SimpleNamespace(kind="rover", goal=(1.6, .42), obstacle=(1, -.32))
+world = World(scene, profile="cart", cameras={"mast_cam": "front"},
+              actions={"drive_ahead": "forward", "pivot_yaw": "turn"},
+              sensors=["odometry"])
+serve(world, port=18122)
+```
+
+Run `python cart.py`. Choose **Connect my robot** and enter `http://127.0.0.1:18122`, or launch `roborun dashboard --station http://127.0.0.1:18122`. No website changes are needed. This example remains simulated. Hardware needs its own compatible station with independent safety interlocks. Never connect physical actuators to the simulation server.
+
+For a custom station that already runs separately, the dashboard alone needs only the base pair.
+
+```sh
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl
+roborun dashboard
+```
+
+For a stationary arm, reuse the imports and graphics setup above and replace the scene through the serve call. The cube position is table x and y in metres.
+
+```python
+scene = SimpleNamespace(kind="arm", object=(.35, 0))
+world = World(scene, profile="bench",
+              cameras={"ceiling": "top", "jaw_cam": "wrist"},
+              actions={"pinch": "grip", "raise_head": "lift_left"},
+              sensors=["joint_tracking", "tactile"])
+serve(world, port=18123)
+```
+
+Aliases retain the original limits. For example, pinch accepts opening_mm from 20 to 100 mm.
+Stock worlds omit preview. A subclass can implement `World.preview(action)` after schema and target validation.
+For `{"tool":"pinch","arguments":{"opening_mm":40}}`, forecast on a copy of the state without changing the world.
+Return a JSON object such as `{"points":[[100],[70],[40]],"unit":"mm jaw opening","simulated":true,"physical_accuracy_eligible":false}`.
+Each inner array holds one ordered sample with consistent coordinate order and units. Convert metres to mm for this display. A forecast is neither execution nor approval.
+
+## Connect a vision model
+
+For local CPU inference, use a separate Python 3.12 environment. Download the Qwen snapshot once with the Hugging Face CLI. The server reads local files only. CPU inference was tested with Transformers 5.5.4 in the build walkthrough and 5.24.1 in independent verification. The command below selects the latter. The tested CPU pair was torch 2.16.0+cpu and torchvision 0.29.2+cpu. The SDK wheel bundles the example Python modules under `roborun_sdk._docs.examples`, so the module command runs without a checkout.
+
+```sh
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install torchvision --index-url https://download.pytorch.org/whl/cpu
+python -m pip install 'transformers==5.24.1' pillow huggingface_hub
+python -m roborun_sdk._docs.examples.sim_qwen --help
+hf download Qwen/Qwen3-VL-2B-Instruct --local-dir ./qwen
+python -m roborun_sdk._docs.examples.sim_qwen ./qwen
+```
+
+Select OpenAI compatible, enter `http://127.0.0.1:18080/v1/chat/completions` and `Qwen/Qwen3-VL-2B-Instruct`, then **Save & check**. Other compatible servers must list the model ID at GET /v1/models and accept images at the full chat completions or Anthropic messages URL. Use HTTPS outside loopback. For authentication set ROBORUN_MODEL_ENDPOINT to that exact URL and ROBORUN_MODEL_KEY in the station environment before launch. Keep credentials out of URLs and forms. A hosted model may charge for requests.
+
+## Physical T701-HT review
+
+Install the matching release wheels with the SDK cameras extra. On the station host, start `roborun dashboard --t701` and open <http://127.0.0.1:18130/>. Override `--camera-socket` for a nonstandard camera broker. Select **t701_ht**. The older `--t701-read-only` mode serves status and camera names only.
+
+The review adapter reads local telemetry on port 8120 using GET only. It obtains verified acquisition time and RGB together from the local broker and applies the SDK face filter before JPEG encoding. Face detection can miss people. Review the camera and model destination before sharing. A new session or camera change requires new consent. Scene questions cannot create executable proposals.
+
+The adapter maps side-specific absolute gripper angles (0–2.1 rad) or XYZ tool deltas (±0.5 m per axis) to native steps. The preview estimates clearance at fixed orientation. It cannot certify reachability or collision clearance. Approval is refused even when telemetry is healthy. On-site commissioning and a separate execution-capable station are required. STOP cancels pending local work and consent. Use the physical emergency stop for the arm. Before and after images bracket review only. Corrected labels never count as executed demonstrations.
+
+## Run, review and improve in simulation
+
+1. Check the separate Robot and Model indicators. Read the sharing summary, check the consent box and choose **Ask about scene**. Each request shares one fresh selected JPEG, your instruction and the available actions. Changing cameras requires new consent.
+2. Ask for one bounded motion such as “Drive forward 10 cm.” Inspect the exact tool, values and predicted effect. Approve once or reject. **STOP** interrupts motion and clears consent. Reconnect and ask again if a proposal expires. A model may misunderstand the scene or return no usable action.
+3. On a fresh arm, try “Close the gripper to 40 mm using grip.” The hand starts above the cube. No contact after closing counts as a miss. Open **Recent runs**, select the attempt, compare frames and check contact and tracking. **Replay** scrubs the recorded timeline without moving anything.
+4. Choose **Teach a correction**. Check the current pose. For example, reopen to 90 mm to prepare another approach. Select **Review correction**, verify the exact values and choose **Approve Correction**. This records the original proposal and your executed label together. Success on reopening does not establish a successful grasp.
+5. Reopen the correction after refresh or restart. Reconnect if necessary. The model configuration and runs persist locally, while approvals do not. Default storage is `~/.local/share/roborun/runs`, configurable with `--runs-dir` on the station. Each run has its own directory.
+6. In the completed correction choose **Export LeRobot v2.1**, **Train offline policy**, then **Evaluate candidate**. The run folder contains the lerobot dataset, replay, weights and metrics. The eight-pass residual-bc-v1 fit learns one offset per actuator from the first 80% of samples (rounded down). The remaining chronological frames compare candidate and hold-v1 mean squared control error. Hold uses measured joint positions for position control and zero wheel velocity for the rover. Compare channel errors in train.json and eval.json when units differ.
+
+Simulation only · excluded from physical accuracy. Simulation records carry `simulated=true` and `physical_accuracy_eligible=false`. A single episode measures imitation on that trace. It cannot establish independent task success or hardware safety. No policy is deployed.
+
+Exported simulation MP4s carry both flags in container metadata and a comment. Check the original file with PyAV. Players may hide custom tags and transcoding or remuxing may strip them. These tags apply to the file, not individual frames.
+
+Standard LeRobot `tasks.jsonl` and `episodes_stats.jsonl` inherit simulated=true and physical_accuracy_eligible=false from the enclosing simulation dataset’s meta/info.json and episode records. Keep those files together. Detached rows alone cannot establish provenance.
+
+## Video workflow
+
+Native `video2vector` projection runs in the hosted private service. The public client wheel has no native projection command.
+Given a plan, the SDK runs `vector2video` forward kinematics and preview rendering locally. Try the bundled synthetic example in a fresh environment.
+
+```sh
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl'
+python -m roborun_sdk._docs.examples.vector2video
+```
+
+The review directory contains synthetic previews. Keep the unchanged input plan with the rollout metadata for provenance.

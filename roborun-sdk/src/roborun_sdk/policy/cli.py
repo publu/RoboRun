@@ -76,7 +76,20 @@ def cmd_providers(a):
 
 def _common(a):
     from .registry import parse_options
-    return dict(model=a.model, arms=_arms(a.arms), options=parse_options(a.option))
+    out = dict(model=a.model, arms=_arms(a.arms), options=parse_options(a.option))
+    station = getattr(a, 'station', None)
+    cam_sock = getattr(a, 'camera_socket', None)
+    if getattr(a, 'sim', False):
+        if not station:
+            station = 'http://127.0.0.1:8191'
+        if not cam_sock:
+            from .. import robot as robot_mod
+            cam_sock = str(robot_mod.socket_path('sim-camera.sock'))
+    if station:
+        out['station_url'] = station
+    if cam_sock:
+        out['camera_socket'] = cam_sock
+    return out
 
 
 def cmd_check(a):
@@ -245,7 +258,16 @@ def cmd_consent(a):
 
 def add_parser(sub):
     p = sub.add_parser('policy', help='run a policy (your own model, or a provider\'s) on this robot as a Roborun task')
-    ps = p.add_subparsers(dest='policy_cmd', metavar='providers|check|run|runs|consent', required=True)
+    ps = p.add_subparsers(dest='policy_cmd', metavar='providers|check|run|runs|consent|evaluation|promote|rollback', required=True)
+    from ..cli import cmd_station
+    for action in ("evaluation", "promote", "rollback"):
+        parser = ps.add_parser(action, help=action + " for a local training policy")
+        parser.add_argument("id", help="Target policy ID or hold-v1")
+        if action != "evaluation":
+            parser.add_argument("--expected-parent", required=True, help="Currently active policy ID")
+            parser.add_argument("--evaluation-digest", required=True)
+            parser.add_argument("--approve", required=True, action="store_true")
+        parser.set_defaults(func=cmd_station)
     s = ps.add_parser('providers', help='the installed policy providers')
     s.add_argument('--json', action='store_true')
     s.set_defaults(func=cmd_providers)
@@ -253,11 +275,14 @@ def add_parser(sub):
     def common(s):
         s.add_argument('--provider', required=True, help='hold, replay, dreamlabs, file.py:Class, module:Class or an installed '
                                                          'provider\'s name')
-        s.add_argument('--model', help="the provider's model, if it has several")
+        s.add_argument('--model', help="the provider's model (for dreamlabs, defaults to dreamlabs/dream-1-beta)")
         s.add_argument('--arms', choices=('left', 'right', 'both'), help='the arms it may move (default: all it drives)')
         s.add_argument('--option', action='append', default=[], metavar='K=V', help="the provider's own options")
+        s.add_argument('--sim', action='store_true', help='target a bare `roborun sim` (station on 127.0.0.1:8191, sim-camera.sock)')
+        s.add_argument('--station', metavar='URL', help='arms station URL (default: from robot.json or http://127.0.0.1:8091)')
+        s.add_argument('--camera-socket', metavar='PATH', help='camera broker Unix socket path (default: this robot\'s)')
         s.add_argument('--json', action='store_true')
-    s = ps.add_parser('check', help='offline: does this provider fit this robot? Nothing is sent and nothing moves')
+    s = ps.add_parser('check', help='local check: does this provider fit this robot? Nothing is sent to the network and nothing moves')
     common(s)
     s.set_defaults(func=cmd_check)
     s = ps.add_parser('run', help='run one episode as a Roborun task (Ctrl-C or roborun stop ends it)')
@@ -267,7 +292,7 @@ def add_parser(sub):
     s.add_argument('--max-tool-speed', type=float, help='m/s: lower the tool speed cap for this run (never above robot.yaml)')
     s.add_argument('--wait-ready', default='2m', help='how long the model may warm up (default 2m, at most 30m)')
     s.add_argument('--shadow', action='store_true', help='ask for chunks against live observations but move nothing')
-    s.add_argument('--no-dataset', action='store_true', help='no dataset episode for this run (it can only turn episodes off; robot.json decides whether the robot keeps a dataset)')
+    s.add_argument('--no-dataset', action='store_true', help='no dataset episode for this run (it can only turn episodes off; robot.json and config.json decide whether the robot keeps a dataset)')
     s.add_argument('--yes', action='store_true', help='consent for this run only (not stored)')
     s.set_defaults(func=cmd_run)
     s = ps.add_parser('runs', help='past policy runs')

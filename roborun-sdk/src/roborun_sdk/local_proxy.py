@@ -60,6 +60,11 @@ PROFILE_APPLY = re.compile(r'/v1/robot-profiles/([a-z][a-z0-9_+]{0,79})/apply')
 COMPOSE = '/v1/robot-profiles/compose'
 PROFILES = '/v1/robot-profiles'
 TASK_STOP = re.compile(r'/v1/tasks/([0-9a-f]{32})/stop')
+TASK_TELEMETRY = re.compile(r'/v1/tasks/([A-Za-z0-9_-]{1,80})/telemetry')
+HISTORY_LIST = '/v1/history'
+HISTORY_ITEM = re.compile(r'/v1/history/([A-Za-z0-9_-]{1,80})')
+HISTORY_FRAME = re.compile(r'/v1/history/([A-Za-z0-9_-]{1,80})/frames/([a-z0-9_]{1,32})/([0-9]{1,7})\.jpg')
+TELEMETRY_RECENT = '/v1/telemetry/recent'
 STOP_STATUS = '/v1/stop/status'
 STATUS = '/v1/status'
 USE_ARMS = '/v1/robot-profiles/use-connected-arms'
@@ -136,10 +141,11 @@ class _Server(ThreadingHTTPServer):
 
 
 class LocalProxy:
-    def __init__(self, backend_host, backend_port, port=PORT, origins=(), robot=None, token=None):
+    def __init__(self, backend_host, backend_port, port=PORT, origins=(), robot=None, token=None, runtime=None):
         self.backend_host, self.backend_port, self.port = backend_host, backend_port, port
         self.origins = allowed_origins(origins)
         self.robot, self.account = robot, account_of(token)
+        self.runtime = runtime
         self.key = secrets.token_urlsafe(24)       # a new one each start; kept in memory, handed to the allowed page only
         self.view_key = secrets.token_urlsafe(24)  # the viewer's own: it opens only the read-only routes and Stop
         self.server = None
@@ -448,7 +454,44 @@ class LocalProxy:
         return 200, dict(state='stopping', confirmed=False, stopped_tasks=list(result['ids']), arms={}, message=message)
 
     def hello(self):
-        return dict(roborun=1, key=self.key, robot=self.robot, account=self.account, ready=self.backend_state())
+        return dict(roborun=1, key=self.key, robot=self.robot, account=self.account, ready=self.backend_state(), history=True)
+
+    def local_history_list(self, query=''):
+        from urllib.parse import parse_qs
+        from . import history
+        qs = parse_qs(query or '')
+        def one(k, default=None):
+            return qs[k][0] if qs.get(k) else default
+        try:
+            limit = int(one('limit', '50'))
+        except ValueError:
+            limit = 50
+        return 200, history.list_history(self.runtime, limit=limit, kind=one('kind'), provider=one('provider'), q=one('q'))
+
+    def local_history_detail(self, task_id):
+        from . import history
+        out = history.task_detail(task_id, self.runtime)
+        if out is None:
+            return 404, dict(error=dict(code='not_found', message=f'no local task {task_id}'))
+        return 200, out
+
+    def local_history_frame(self, task_id, camera, frame_index):
+        from . import history
+        return history.recording_frame(task_id, camera, int(frame_index), self.runtime)
+
+    def local_telemetry_recent(self, query=''):
+        from urllib.parse import parse_qs
+        from . import history
+        qs = parse_qs(query or '')
+        try:
+            hours = float(qs['hours'][0]) if qs.get('hours') else 24.0
+        except ValueError:
+            hours = 24.0
+        try:
+            limit = int(qs['limit'][0]) if qs.get('limit') else 500
+        except ValueError:
+            limit = 500
+        return 200, history.recent_telemetry(self.runtime, hours=hours, limit=limit)
 
     def _backend_status(self, path):
         conn = http.client.HTTPConnection(self.backend_host, self.backend_port, timeout=1.5)
@@ -541,6 +584,37 @@ def _handler(proxy):
             self.end_headers()
             if data and self.command != 'HEAD': self.wfile.write(data)
 
+        def _jpeg(self, data, origin=None):
+            if data is None:
+                return self._plain(404, origin, dict(error=dict(code='not_found', message='frame not found')))
+            self.send_response(200); self._cors(origin); self._safety('image/jpeg')
+            self.send_header('Cache-Control', 'private, max-age=3600')
+            self.send_header('Content-Type', 'image/jpeg')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(data)
+
+        def _try_history(self, target, origin=None):
+            """Serve local history, telemetry and recorded frames directly from disk (works even without backend)."""
+            if self.command not in ('GET', 'HEAD'):
+                return False
+            path, _, query = target.partition('?')
+            if path == HISTORY_LIST:
+                code, out = proxy.local_history_list(query)
+                self._plain(code, origin, out); return True
+            if path == TELEMETRY_RECENT:
+                code, out = proxy.local_telemetry_recent(query)
+                self._plain(code, origin, out); return True
+            fm = HISTORY_FRAME.fullmatch(path)
+            if fm:
+                self._jpeg(proxy.local_history_frame(fm.group(1), fm.group(2), int(fm.group(3))), origin); return True
+            im = HISTORY_ITEM.fullmatch(path) or TASK_TELEMETRY.fullmatch(path)
+            if im:
+                code, out = proxy.local_history_detail(im.group(1))
+                self._plain(code, origin, out); return True
+            return False
+
         # ---------------------------------------------------------------- who is asking
         def _admit(self):
             """(ok, allowed origin or None). Refuses a wrong Host and any Origin that is not exactly allowed."""
@@ -629,6 +703,8 @@ def _handler(proxy):
             if self.command == 'GET' and api_path == STATUS:
                 code, out = proxy.status()
                 return self._plain(code, None, out) or True
+            if self._try_history(target, None):
+                return True
             if self.command in ('GET', 'HEAD') and VIEW_GET.fullmatch(api_path):
                 self._forward(target, None); return True
             if self.command == 'POST' and api_path in VIEW_POST:
@@ -679,6 +755,8 @@ def _handler(proxy):
             if self.command == 'GET' and path == STATUS:
                 code, out = proxy.status()
                 return self._plain(code, origin, out)
+            if self._try_history(target, origin):
+                return
             if self.command == 'POST' and path == '/v1/stop':
                 return self._stop(target, origin)
             if path == PROFILES and self.command == 'GET':

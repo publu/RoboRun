@@ -125,6 +125,25 @@ def _policy_tool_speed():
     return float(value)
 
 
+def _policy_step_limits():
+    """robot.yaml's policy.max_joint_speed_rad_s / policy.max_jaw_speed (open fraction per second): the per-tick clip a
+    policy run's targets get (default 0.04 rad and 0.081 per 30 Hz tick = 1.2 rad/s and 2.4/s). The arm's own shaper and
+    motion limits still apply after it. Returns (joint_step, jaw_step) or None to keep the defaults."""
+    from roborun_station import policy as pol
+    from roborun_station.yam_station import TICK_HZ
+    try:
+        from .arms.settings import load
+        conf = load(warn=lambda *_: None).get('policy') or {}
+    except (Exception, SystemExit):
+        return None
+    out = [pol.JOINT_STEP, pol.JAW_STEP]
+    for i, (key, top) in enumerate((('max_joint_speed_rad_s', 30.0), ('max_jaw_speed', 30.0))):
+        v = conf.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= top:
+            out[i] = float(v) / TICK_HZ
+    return tuple(out)
+
+
 def _station_classes():
     """The Roborun station logic (roborun_station) with arms backed by adapters instead of simulation."""
     from roborun_station import FakeYamStation
@@ -247,6 +266,10 @@ def _station_classes():
                 self.right = AdapterArm(right, 'right', self.clock, self.faults, seed=1)
             self.sessions_dir = Path(sessions_dir) if sessions_dir else None
             self.policy_tool_speed_m_s = _policy_tool_speed()
+            steps = _policy_step_limits()
+            if steps is not None:
+                from roborun_station import policy as pol
+                pol.JOINT_STEP, pol.JAW_STEP = steps
             self._reopening = None
             self._reopen_errors = {}
 

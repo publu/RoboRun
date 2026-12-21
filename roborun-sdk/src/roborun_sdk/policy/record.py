@@ -202,8 +202,10 @@ class Recorder:
     DISK_CHECK_S = 2.0
 
     def __init__(self, paths, station, cameras, roles, *, prompt, sides, jaw_range, clock=time.monotonic, cap_bytes=None,
-                 day_room_bytes=None, min_free_bytes=None, cleanup=None):
+                 day_room_bytes=None, min_free_bytes=None, cleanup=None, arm_models=None, provider=None, model=None):
         self.paths, self.station, self.cameras, self.roles = paths, station, cameras, list(roles)
+        self.arm_models = dict(arm_models or {})
+        self.provider, self.model = provider, model
         # the runtime recorder's caps while recording: no more frames past run_cap_mb (cap_bytes), once today's recordings
         # reach day_cap_mb (day_room_bytes: what was left of it at the start), when the disk's free space falls below
         # min_free_mb, or when a write finds the disk full. The joints go on; `capped` says which, for the task record.
@@ -340,11 +342,20 @@ class Recorder:
         except Exception as exc:
             info['joints_error'] = f'{type(exc).__name__}: {exc}'[:160]
         try:
+            telem = telemetry_payload(self.poses, self.sides, arm_models=self.arm_models, prompt=self.prompt,
+                                      task_id=self.paths.id, provider=self.provider, model=self.model,
+                                      stop_reason=stop_reason, frames=dict(self.counts), hz=FRAME_HZ)
+            write_json(self.paths.recording / 'telemetry.json', telem)
+            info['telemetry'] = telem['summary']
+        except Exception as exc:
+            info['telemetry_error'] = f'{type(exc).__name__}: {exc}'[:160]
+        try:
             size = sum(p.stat().st_size for p in self.paths.recording.iterdir() if p.is_file())
         except OSError:
             size = None
         self.meta.update(state='ended', ended_s=time.monotonic(), stop_reason=stop_reason, frames=dict(self.counts),
-                         errors=dict(self.errors), bytes=size, capped=self.capped, cleanup=list(self.cleanup))
+                         errors=dict(self.errors), bytes=size, capped=self.capped, cleanup=list(self.cleanup),
+                         telemetry=info.get('telemetry'))
         try:
             write_json(self.paths.recording / 'recording.json', self.meta)
         except OSError as exc:                                  # a full disk: the task record still says what happened
@@ -380,6 +391,8 @@ class Recorder:
                     v = row.get(key)
                     return [float(x) for x in v][:k] if isinstance(v, list) and len(v) >= k else [nan] * k
                 temps = vec('motor_temps_c', n + 1)
+                if all(x != x for x in temps) and isinstance(row.get('temperatures_c'), list):
+                    temps = vec('temperatures_c', n + 1)
                 effort = row.get('gripper_motor_effort')
                 line += vec('positions_rad', n) + vec('commanded_rad', n)
                 line += [float(row.get('gripper', nan) if row.get('gripper') is not None else nan),
@@ -465,6 +478,178 @@ class Recorder:
                     items.append((i, f.read(length)))
             cameras['observation.images.' + CAMERA_KEYS[role]] = items
         return dict(fps=float(fps), features=features, rows=rows, cameras=cameras)
+
+
+def _finite_list(values, digits=4):
+    import math
+    if not isinstance(values, (list, tuple)):
+        return None
+    out = []
+    for v in values:
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            out.append(round(float(v), digits))
+        else:
+            out.append(None)
+    return out
+
+
+def _tool_mm_of(row, arm_model=None):
+    import math
+    pos = row.get('tool_position_m')
+    if isinstance(pos, (list, tuple)) and len(pos) >= 3 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in pos[:3]):
+        return [round(float(v) * 1000.0, 1) for v in pos[:3]]
+    q = row.get('positions_rad')
+    if arm_model in ('yam', 'yam_pro', 'yam_ultra') and isinstance(q, (list, tuple)) and len(q) == 6:
+        try:
+            from . import dreamlabs_yam
+            xyz, _ = dreamlabs_yam.tool_pose(q)
+            return [round(float(v) * 1000.0, 1) for v in xyz]
+        except Exception:
+            pass
+    return None
+
+
+def telemetry_payload(poses, sides, *, arm_models=None, prompt='', task_id='', provider=None, model=None, status=None,
+                      stop_reason=None, frames=None, hz=FRAME_HZ, max_points=600):
+    """Browser- and JSON-ready telemetry bundle (schema roborun-telemetry/1): prompt, heating (motor temperatures and
+    thermal states), positioning (joint angles, commanded targets, gripper, tool XYZ in mm) and camera recording counts."""
+    import math
+    arm_models = dict(arm_models or {})
+    sides = list(sides)
+    t0 = float(poses[0][0]) if poses else 0.0
+    duration_s = round(max(0.0, float(poses[-1][0]) - t0), 3) if len(poses) >= 2 else 0.0
+
+    # Summary over ALL recorded poses (no downsampling loss on peaks or travel)
+    heat_arms, pos_arms = {}, {}
+    overall_max_c = None
+    overall_state = 'ok'
+    state_rank = {'ok': 0, 'normal': 0, 'warm': 1, 'warning': 2, 'hot': 3, 'retreat': 4, 'fault': 4}
+
+    for side in sides:
+        max_c = min_c = start_c = end_c = None
+        peak_motor = None
+        states = set()
+        start_q = end_q = None
+        max_delta = 0.0
+        start_tool = end_tool = prev_tool = None
+        travel_mm = 0.0
+        g_start = g_end = None
+        joints_n = 0
+        for _, rows in poses:
+            row = (rows or {}).get(side)
+            if not isinstance(row, dict):
+                continue
+            q = _finite_list(row.get('positions_rad'), 4)
+            if q:
+                joints_n = max(joints_n, len(q))
+                if start_q is None:
+                    start_q = q
+                end_q = q
+                if start_q and len(start_q) == len(q):
+                    d = max((abs(a - b) for a, b in zip(q, start_q) if a is not None and b is not None), default=0.0)
+                    max_delta = max(max_delta, d)
+            g = row.get('gripper')
+            if isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g):
+                gv = round(float(g), 4)
+                if g_start is None:
+                    g_start = gv
+                g_end = gv
+            tmm = _tool_mm_of(row, arm_models.get(side))
+            if tmm is not None:
+                if start_tool is None:
+                    start_tool = tmm
+                if prev_tool is not None:
+                    travel_mm += math.dist(prev_tool, tmm)
+                prev_tool = end_tool = tmm
+            raw_temps = row.get('motor_temps_c') if isinstance(row.get('motor_temps_c'), list) else row.get('temperatures_c')
+            temps = _finite_list(raw_temps, 1)
+            if temps:
+                valid = [(idx, v) for idx, v in enumerate(temps) if v is not None]
+                if valid:
+                    hi_idx, hi_v = max(valid, key=lambda x: x[1])
+                    lo_v = min(v for _, v in valid)
+                    if start_c is None:
+                        start_c = hi_v
+                    end_c = hi_v
+                    if max_c is None or hi_v > max_c:
+                        max_c, peak_motor = hi_v, hi_idx + 1
+                    if min_c is None or lo_v < min_c:
+                        min_c = lo_v
+            th = row.get('thermal')
+            if isinstance(th, dict):
+                st = th.get('state')
+                if isinstance(st, str) and st:
+                    states.add(st)
+                    if state_rank.get(st, 1) > state_rank.get(overall_state, 0):
+                        overall_state = st
+                hc = th.get('hottest_c')
+                if isinstance(hc, (int, float)) and math.isfinite(hc):
+                    hc = round(float(hc), 1)
+                    if max_c is None or hc > max_c:
+                        max_c = hc
+        if max_c is not None:
+            if overall_max_c is None or max_c > overall_max_c:
+                overall_max_c = max_c
+            if max_c >= 85.0 and state_rank.get('hot', 3) > state_rank.get(overall_state, 0):
+                overall_state = 'hot'
+            elif max_c >= 70.0 and state_rank.get('warning', 2) > state_rank.get(overall_state, 0):
+                overall_state = 'warning'
+        heat_arms[side] = dict(max_c=max_c, min_c=min_c, start_c=start_c, end_c=end_c, peak_motor=peak_motor,
+                               states=sorted(states))
+        pos_arms[side] = dict(joints=joints_n, start_q_rad=start_q, end_q_rad=end_q,
+                              max_joint_delta_rad=round(max_delta, 4), start_tool_mm=start_tool,
+                              end_tool_mm=end_tool, travel_mm=round(travel_mm, 1),
+                              gripper_start=g_start, gripper_end=g_end)
+
+    # Downsample time series to at most max_points for fast browser charts
+    n = len(poses)
+    if n <= max_points:
+        picked = poses
+    else:
+        step = (n - 1) / float(max_points - 1)
+        picked = [poses[min(n - 1, int(round(i * step)))] for i in range(max_points)]
+
+    t_s = [round(max(0.0, float(t) - t0), 3) for t, _ in picked]
+    series_arms = {}
+    for side in sides:
+        q_s, cmd_s, vel_s, g_s, gc_s, tool_s, temps_s, th_s = [], [], [], [], [], [], [], []
+        for _, rows in picked:
+            row = (rows or {}).get(side) or {}
+            q_s.append(_finite_list(row.get('positions_rad'), 4))
+            cmd_s.append(_finite_list(row.get('commanded_rad'), 4))
+            vel_s.append(_finite_list(row.get('velocities_rad_s'), 3))
+            g = row.get('gripper')
+            g_s.append(round(float(g), 4) if isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g) else None)
+            gc = row.get('commanded_gripper')
+            gc_s.append(round(float(gc), 4) if isinstance(gc, (int, float)) and not isinstance(gc, bool) and math.isfinite(gc) else None)
+            tool_s.append(_tool_mm_of(row, arm_models.get(side)))
+            raw_temps = row.get('motor_temps_c') if isinstance(row.get('motor_temps_c'), list) else row.get('temperatures_c')
+            temps_s.append(_finite_list(raw_temps, 1))
+            th = row.get('thermal')
+            th_s.append(th.get('state') if isinstance(th, dict) else None)
+        series_arms[side] = dict(q_rad=q_s, cmd_rad=cmd_s, vel_rad_s=vel_s, gripper=g_s, gripper_cmd=gc_s,
+                                 tool_mm=tool_s, temps_c=temps_s, thermal_state=th_s)
+
+    summary = dict(
+        duration_s=duration_s,
+        samples=n,
+        heating=dict(max_temp_c=overall_max_c, state=overall_state if overall_max_c is not None else None, arms=heat_arms),
+        positioning=dict(arms=pos_arms),
+        cameras=dict(frames or {}),
+    )
+    return dict(
+        schema='roborun-telemetry/1',
+        task_id=task_id,
+        prompt=prompt,
+        provider=provider,
+        model=model,
+        status=status,
+        stop_reason=stop_reason,
+        hz=hz,
+        created_at=utc_now(),
+        summary=summary,
+        series=dict(t_s=t_s, arms=series_arms),
+    )
 
 
 def robot_wants_dataset(config, runtime_config=None):

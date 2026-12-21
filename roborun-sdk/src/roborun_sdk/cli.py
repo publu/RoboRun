@@ -33,6 +33,8 @@ USER_HELP = """Roborun: run your robot arms (or a humanoid) from this computer.
 Using an AI assistant? Have it read `roborun docs agents` first: everything it needs to run Roborun for you.
 
 Start:
+  roborun sim arm | rover      launch a MuJoCo station (install roborun-sdk[sim])
+  roborun dashboard            open the local dashboard server
   roborun login                 sign this computer in: prints a link to approve on app.roborun.app
   roborun up --sim cup          no arms: two simulated YAM arms (scenes: cup, pickup-bench, mixed-objects, cluttered-bench,
                                 low-light; a humanoid: roborun up --profile galaxea_r1 --sim room)
@@ -41,6 +43,7 @@ Start:
   roborun stop                  Stop now, like the Stop button;  roborun down: stop Roborun
 
 Your arms: roborun setup (again any time), roborun hw detect | check | calibrate | motor | arms, roborun profiles.
+Policies & DreamLabs: roborun policy check | run --provider dreamlabs, roborun dreamlabs export | upload | finetune | models.
 Your own code: roborun new, roborun python FILE, the local API at http://127.0.0.1:8120/v1/docs, roborun docs.
 
 Install: curl -fsSL https://roborun.app/install.sh | sh    Every command: roborun --help-all"""
@@ -634,11 +637,68 @@ def cmd_clear_stop(args) -> int:
 
 # what `roborun --help` lists; every other command works as before (Roborun's own services start some of them), and only
 # `roborun --help-all` lists them
-USER_COMMANDS = ("login", "up", "down", "status", "stop", "setup", "view", "new", "docs", "python", "upgrade", "uninstall",
-                 "hw", "profiles")
+def cmd_dagger(args):
+    from .client import Robot, RobotError
+    robot = Robot()
+    try:
+        if args.action == "export":
+            if not args.dataset or not args.out:
+                raise ValueError
+            print(robot.export_dataset(args.dataset, args.out)["id"])
+            return 0
+        params = {}
+        if args.action == "start":
+            params = dict(mode=args.mode, round_id=args.round_id, policy_version=args.policy_version,
+                          side=args.side, recording_consent=args.recording_consent)
+        if args.action == "label":
+            if not args.target:
+                raise ValueError
+            params = dict(rows={args.side: [args.target]}, hz=args.hz)
+        state = robot.dagger_status() if args.action == "status" else robot.dagger_transition(args.action, **params)
+        print(json.dumps({k: state[k] for k in ("state", "session_id", "episode_id", "revision", "decision_id",
+                         "owner", "policy_paused", "rollout_id", "counters", "data_loss") if k in state}, allow_nan=False))
+        return 0
+    except (RobotError, ValueError, OSError, TypeError, KeyError):
+        print("Teaching request failed", file=sys.stderr)
+        return 1
+    finally:
+        robot.close()
+
+
+def cmd_station(args):
+    from .client import Robot, RobotError
+    robot = Robot()
+    try:
+        if args.cmd == "policy":
+            if args.policy_cmd == "evaluation":
+                result = robot.policy_evaluation(args.id)
+            else:
+                change = robot.promote_policy if args.policy_cmd == "promote" else robot.rollback_policy
+                result = change(args.id, expected_parent=args.expected_parent,
+                                evaluation_digest=args.evaluation_digest, approve=args.approve)
+        elif args.cmd == "rollout":
+            action = {"create": robot.rollout, "review": robot.review_rollout, "diff": robot.rollout_diff,
+                      "inspect": robot.diagnose_rollout, "share": lambda id: robot.share_rollout(id, ttl_s=args.ttl_s)}
+            result = action[args.action](args.id)
+        else:
+            result = robot.observe() if args.cmd == "observe" else robot.tactile()
+        print(json.dumps(result, allow_nan=False))
+        return 0
+    except (RobotError, ValueError, OSError) as exc:
+        hint = {403: "Check the local session and approval.", 404: "Check the ID and station version.",
+                409: "Check station readiness, pairing and review state."}.get(
+                    getattr(exc, "status", None), "Check arguments and station availability.")
+        print("Station request failed. " + hint, file=sys.stderr)
+        return 1
+    finally:
+        robot.close()
+
+
+USER_COMMANDS = ("observe", "tactile", "finetune", "dagger", "rollout", "vector2video", "imagine", "login", "up", "down", "status", "stop", "setup", "view", "new", "docs", "python", "upgrade", "uninstall",
+                 "hw", "profiles", "policy", "dreamlabs")
 DEVELOPER_COMMANDS = ("doctor", "run", "rt", "clear-stop", "local", "sync", "station", "hardware-station", "body", "sim",
                       "cameras", "settings", "profile", "arms", "arm-check", "arm-calibrate", "calibrate-gripper", "motor",
-                      "adapters", "policy", "dreamlabs")
+                      "adapters")
 # roborun hw NAME: the hardware commands, each the same parser as its older spelling (which keeps working)
 HW = (("detect", None, "what is connected (adapters with their ADDRESS, cameras) and which arms it could be; asks and moves nothing"),
       ("check", "arm-check", "read-only check of an arm: nothing is enabled or moved (unless --move)"),
@@ -676,6 +736,14 @@ def add_hw_and_profiles(sub):
 def main(argv=None) -> int:
     from roborun_sdk import devkit
     argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["dashboard"]:
+        from .dashboard import main as dashboard
+        return dashboard(argv[1:])
+    if argv[:2] in (["sim","arm"], ["sim","rover"]):
+        if sys.platform.startswith("linux"):
+            os.environ.setdefault("MUJOCO_GL","egl")
+        from .sim_station import main as simulate
+        return simulate(argv[1:])
     if argv[:1] == ["python"]:                       # everything after it is Python's own arguments
         return devkit.run_python(argv[1:])
     show_all = "--help-all" in argv
@@ -684,6 +752,33 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="roborun", description=USER_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action=devkit.VersionAction)
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+    sub.add_parser("dashboard", help="Serve the local dashboard")
+    from . import imagination
+    imagination.add_parser(sub)
+    from . import training
+    training.add_parser(sub)
+    dagger = sub.add_parser("dagger", help="Manage a local supervised teaching episode")
+    dagger.add_argument("action", choices="export status start takeover resume label release finish cancel".split())
+    dagger.add_argument("--dataset")
+    dagger.add_argument("--out")
+    dagger.add_argument("--mode", choices=("shadow", "supervised"), default="shadow")
+    dagger.add_argument("--side", choices=("left", "right"), default="right")
+    dagger.add_argument("--round-id")
+    dagger.add_argument("--policy-version")
+    dagger.add_argument("--recording-consent", action="store_true")
+    dagger.add_argument("--target", nargs=8, type=float)
+    dagger.add_argument("--hz", type=float, default=0.5)
+    dagger.set_defaults(func=cmd_dagger)
+
+    for name, help_text in (("observe", "Inspect readiness and tools"), ("tactile", "Inspect pad freshness and force")):
+        sub.add_parser(name, help=help_text).set_defaults(func=cmd_station)
+    rollout = sub.add_parser("rollout", help="Create, review or compare a local rollout")
+    rollout.add_argument("action", choices=("create", "review", "diff", "inspect", "share"))
+    rollout.add_argument("id")
+    rollout.add_argument("--ttl-s", type=int, help="Share for 1–300 seconds or revoke with zero")
+    rollout.set_defaults(func=cmd_station)
+    from . import vector2video
+    vector2video.add_parser(sub)
     d = sub.add_parser("doctor", help="health and safety-rule checks")
     d.add_argument("--live", action="store_true", help="also probe the real owners (GET only)")
     d.add_argument("--runtime", dest="dreamapi", metavar="DIR", default=str(DREAMAPI), help="this robot's Roborun install")

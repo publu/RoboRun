@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "roborun-sdk"
-version = "0.1.0"
+version = "0.1.2"
 description = "Roborun: put your robot arms on Roborun. roborun up, profiles (incl. your own from a URDF), arm adapters, the station."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,9 +17,10 @@ license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]
 # The base install is what the client, your own drivers and rules (StreamedArm, ArmAdapter) and the `roborun` command need.
 # Everything heavy or hardware-specific is an extra; [robot] is the whole robot, and it is what install.sh installs.
 dependencies = ["packaging>=23", "pyyaml>=6",
-                "roborun-station>=0.1,<0.2"]            # the station logic around your ArmAdapter (pure Python)
+                "roborun-station>=0.1.2,<0.2"]            # the station logic around your ArmAdapter (pure Python)
 
 [project.optional-dependencies]
+render = ["numpy>=1.26", "scipy>=1.11", "opencv-python-headless>=4.8", "av>=14"]
 # Everything a robot runs: the simulator, cameras, the USB-CAN and serial arms, the YAM driver, the link. install.sh and
 # `roborun upgrade` install roborun-sdk[robot]: the same packages and pins the base install had before the extras.
 robot = ["numpy==2.2.6", "msgpack>=1.0", "websockets>=12", "zstandard>=0.22", "pillow>=10", "cryptography>=42",
@@ -81,7 +82,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.setuptools.package-data]
-roborun_sdk = ["py.typed", "rt/_ed25519.LICENSE", "viewer/*.html", "viewer/*.js", "viewer/*.css", "_docs/*.md", "_docs/docs/*.md", "_docs/examples/*.py", "_docs/examples/*.md", "_docs/examples/*.yaml", "_docs/examples/*.xml",
+roborun_sdk = ["py.typed", "rt/_ed25519.LICENSE", "*.xml", "viewer/dashboard/*", "viewer/*.html", "viewer/*.js", "viewer/*.css", "_docs/tests/data/vector_plan_v1.json", "_docs/*.md", "_docs/docs/*.md", "_docs/examples/*.py", "_docs/examples/*.md", "_docs/examples/*.yaml", "_docs/examples/*.xml",
                "data/*.json", "data/profiles/*.json", "policy/data/*.json", "policy/data/*.LICENSE", "data/arms/*.json",
                "data/arm_models/*.json", "data/arm_models/*/*.json", "data/arm_models/*/*.xml", "data/arm_models/*/meshes/*.stl", "data/arm_models/*/LICENSE*", "data/models/*",
                "data/bodies/*.json", "data/body_models/*/*.xml", "data/body_models/*/*.json", "data/body_models/*/LICENSE",

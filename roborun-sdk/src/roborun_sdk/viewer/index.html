@@ -42,6 +42,25 @@
       <img id="rec-img" alt="Recorded frame">
       <input id="rec-seek" type="range" min="0" max="0" value="0" aria-label="Recording position">
     </div>
+    <div id="telem" class="telem" hidden>
+      <div class="telem-bar">
+        <strong>Telemetry (Heating &amp; Positioning)</strong>
+        <label>Arm <select id="tm-arm"></select></label>
+        <label>View <select id="tm-mode"><option value="tool">Tool XYZ (mm)</option><option value="joints">Joints (rad)</option></select></label>
+      </div>
+      <div class="telem-grid">
+        <div class="telem-card">
+          <div class="small muted">Motor Heating (°C)</div>
+          <canvas id="tm-heat" width="520" height="160" aria-label="Motor temperatures over time"></canvas>
+          <div id="tm-heat-read" class="mono small"></div>
+        </div>
+        <div class="telem-card">
+          <div class="small muted">Positioning</div>
+          <canvas id="tm-pos" width="520" height="160" aria-label="Arm positioning over time"></canvas>
+          <div id="tm-pos-read" class="mono small"></div>
+        </div>
+      </div>
+    </div>
   </section>
 </main>
 </body>

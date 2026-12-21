@@ -195,10 +195,14 @@ class Cameras:
             return []
         cams = status.get('cameras') or {}
         if 'available_roles' in status and not status.get('sim'):   # the robot's camera broker
-            return [r for r in status['available_roles'] if (cams.get(r) or {}).get('state') == 'streaming']
+            candidates = list(status['available_roles']) + [
+                r for r in (status.get('extra_roles') or ()) if r not in status['available_roles']
+            ]
+            return [r for r in candidates if (cams.get(r) or {}).get('state') == 'streaming']
         errors = status.get('errors') or {}             # the simulator's cameras: every role it renders, by frame age
+        allowed = {'top', 'left', 'right'} | set(status.get('extra_roles') or ())
         return [r for r, age in (status.get('frame_age_s') or {}).items()
-                if r in ('top', 'left', 'right') and r not in errors and isinstance(age, (int, float)) and age < 5.0]
+                if r in allowed and r not in errors and isinstance(age, (int, float)) and age < 5.0]
 
     def frame(self, role):
         return self.client().frame(role)
