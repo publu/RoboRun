@@ -34,7 +34,7 @@ Using an AI assistant? Have it read `roborun docs agents` first: everything it n
 
 Start:
   roborun sim arm | rover      launch a MuJoCo station (install roborun-sdk[sim])
-  roborun dashboard            open the local dashboard server
+  roborun dashboard            start the dashboard with signed-in Codex or your choice of model
   roborun login                 sign this computer in: prints a link to approve on app.roborun.app
   roborun up --sim cup          no arms: two simulated YAM arms (scenes: cup, pickup-bench, mixed-objects, cluttered-bench,
                                 low-light; a humanoid: roborun up --profile galaxea_r1 --sim room)

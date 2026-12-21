@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .client import Robot, RobotError
 from .dashboard_agent import save, schema
-from .t701_station import Station, WORKSPACE, gate, scoped_interlocks, tactile_ready
+from .t701_station import Station, WORKSPACE, WORKSPACE_MAX_AGE_S, gate, scoped_interlocks, tactile_ready
 
 ID = r"[0-9a-f]{32}"
 SIDES = ("left", "right")
@@ -328,7 +328,7 @@ class Operator(Station):
         with self.dispatch:
             if (run["guard_reasons"] or not self.get("/v1/status")["ready"]
                     or _reasons(self.motion_gate, *plan_scope(plan)) or agent.revision() != run["revision"]
-                    or time.monotonic() >= deadline or not bound(plan, run, time.time())
+                    or agent.cancel.is_set() or time.monotonic() >= deadline or not bound(plan, run, time.time())
                     or time.monotonic_ns()-run["frames"]["before"]["stamp"] > 27_000_000_000):
                 agent.invalidate("blocked")
                 raise ValueError
@@ -343,6 +343,8 @@ class Operator(Station):
                 # Pin the actual issuing lease, not just the station PID or uid.
                 # Never put it in the run, API response or saved evidence.
                 lease = self.transport.lease() if "rollout_id" in plan else None
+                if agent.cancel.is_set() or time.monotonic() >= deadline or not bound(plan, run, time.time()):
+                    raise ValueError
                 reply = self.transport.call(route + "/execute", payload, expected_lease=lease)
                 task = reply["task"]
                 if (reply["plan"]["id"] != plan["id"] or not re.fullmatch(ID, task["id"])
@@ -437,7 +439,7 @@ class Operator(Station):
                     or self.review_agent.session != session or now - self.attended > 1
                     or s["controller"] is not True or s["moving"] is not False
                     or s["measurement_source"] != self.source or not tactile_ready(s)
-                    or top["state"] != "streaming" or not 0 <= top["age_s"] < .5
+                    or top["state"] != "streaming" or not 0 <= top["age_s"] < WORKSPACE_MAX_AGE_S
                     or not 0 <= now - s["feedback_at"] <= .11
                     or s["instance"] != before["instance"] or latest["instance"] != s["instance"]
                     or type(s["stop_epoch"]) is not int or s["stop_epoch"] != before["stop_epoch"]

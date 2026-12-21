@@ -268,6 +268,7 @@ def test_arm_replay_correction_export_eval(platform):
     scores = api(path+"eval", {})
     report = api("agent/evals")
     baseline, result = report["policies"]
+    assert baseline["id"] == "hold-v1" and baseline["trained_at"] is None
     assert baseline["mse"] == scores["baseline_mse"] and result["mse"] == scores["mse"]
     assert result["frame_count"] == scores["frames"] and result["id"] == train["digest"]
     assert result["status"] == "not_activated" and result["source"] == "simulated"

@@ -37,6 +37,9 @@ def read_station(resource):
         conn.close()
 
 
+WORKSPACE_MAX_AGE_S = .5
+
+
 def camera_health(sample):
     """Expose only bounded vocabulary and numeric measurements from the broker."""
     sample = sample if isinstance(sample, dict) else {}
@@ -81,7 +84,7 @@ def readiness_reason(status):
             camera = cameras.get(name) or {}
             if camera.get("state") == "streaming":
                 age = camera.get("age_s")
-                if type(age) in (float, int) and age >= .5:
+                if type(age) in (float, int) and not 0 <= age < WORKSPACE_MAX_AGE_S:
                     stale.append(name)
                 else:
                     return "monitor_unready"

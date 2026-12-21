@@ -13,9 +13,12 @@ import uuid
 
 from .codex_app_server import CodexAppServer, DEFAULT_MODEL, PlannerError, PROVIDER
 from .vlm import ChatEndpoint
+from .dashboard_local_models import LocalModels
+from .dashboard_skills import Skills, builtins as builtin_skills
 
 FLAGS = dict(simulated=True, physical_accuracy_eligible=False)
 DATA = ["jpeg", "instruction", "tools"]
+PROPOSAL_TTL_S = 26.5
 HOOKS = ("correction", "replay", "export", "train", "eval")
 
 
@@ -256,8 +259,12 @@ class Agent:
         self.model_error = None
         self.status = "unchecked" if self.model else "unconfigured"
         self.session = None
+        self.skills = Skills(world.profile)
+        self.local_models = LocalModels()
         self.checked_models = []
         self.comparison_slots = threading.BoundedSemaphore(3)
+        self.decision_models = {}
+        self.decision_load_lock = threading.Lock()
         self.task_token = None
         self.reset()
         for path in self.root.glob("*/run.json"):
@@ -274,6 +281,8 @@ class Agent:
                 save(path, r)
 
     def reset(self, *, failure=None):
+        self.decision_consent = None
+        self.decision_endpoint = None
         self.batch_consent = None
         self.consent = []
         self.invalidate(failure=failure)
@@ -305,10 +314,30 @@ class Agent:
             ).encode()
         ).hexdigest()
 
+    @staticmethod
+    def model_spec(spec):
+        if spec.get("protocol") == "codex":
+            spec = dict(spec, endpoint="")
+        if set(spec) != {"protocol", "model", "endpoint"}:
+            raise ValueError
+        return spec
+
     def identity(self):
         protocol = self.model.get("protocol")
         return dict(protocol=protocol, selected_model=self.selected_model,
                     provider=PROVIDER if protocol == "codex" else self.model.get("endpoint"))
+
+    def model_status(self, spec, status, selected, diagnostic):
+        codex = spec.get("protocol") == "codex"
+        result = dict(spec, protocol=spec.get("protocol"), selected_model=selected,
+                      provider=PROVIDER if codex else spec.get("endpoint"),
+                      status=status, diagnostic=diagnostic,
+                      transport="stdio" if codex else "http",
+                      checked_models=list(self.checked_models))
+        # CodexAppServer rejects absent or mismatched providers before returning.
+        if codex and status == "ready" and selected == spec["model"]:
+            result["modelProvider"] = "openai"
+        return result
 
     def endpoint(self, config, timeout):
         if config.get("protocol") == "codex":
@@ -378,7 +407,7 @@ class Agent:
                     elif self.comparison["pose_revision"] != self.revision():
                         self.comparison["stale"] = True
                 if self.pending:
-                    if time.monotonic() > self.pending[1]:
+                    if time.monotonic() >= self.pending[1]:
                         self.invalidate(failure=AgentRequestError("proposal_expired"))
                     elif self.pending[0]["revision"] != self.revision():
                         self.invalidate(failure=AgentRequestError("revision_changed"))
@@ -413,6 +442,10 @@ class Agent:
                     plans=True,
                     body_move=w.kind == "rover",
                 )
+        if path == "/v1/agent/skills":
+            return dict(ok=True, builtins=builtin_skills(w), custom=self.skills.read())
+        if path == "/v1/agent/local-models":
+            return self.local_models.read()
         if path == "/v1/agent/evals":
             from .dashboard_evals import leaderboard
             return leaderboard(self.root, w.profile)
@@ -423,9 +456,8 @@ class Agent:
                     raise AgentRequestError("proposal_expired")
                 return batch["jpeg"], batch["stamp"]
         if path == "/v1/agent/model":
-            return dict(self.model, **self.identity(), checked_models=list(self.checked_models), status=self.status,
-                        transport="stdio" if self.model.get("protocol") == "codex" else "http",
-                        diagnostic=self.model_error)
+            with w.lock:
+                return self.model_status(self.model, self.status, self.selected_model, self.model_error)
         if path == "/v1/runs":
             runs = []
             for p in self.root.glob("*/run.json"):
@@ -475,6 +507,12 @@ class Agent:
             return w.frame(match[1])
         return w.get(path)
 
+    def delete_skill(self, skill_id, session):
+        with self.w.lock:
+            if not session or session != self.session:
+                raise AgentRequestError("session_expired")
+            return self.skills.change(delete=skill_id)
+
     def route(self, path, b, session, client=None):
         w = self.w
         if b is None:
@@ -501,6 +539,9 @@ class Agent:
         if not path.startswith("/v1/agent/"):
             return w.post(path, b, client)
         op = path[10:]
+        if op == "decide":
+            from .dashboard_decide import decide
+            return decide(self, b, session)
         if op in ("ask", "compare"):
             from .dashboard_evals import record_failure
             with w.lock:
@@ -534,22 +575,35 @@ class Agent:
             if op == "select":
                 from .dashboard_compare import select
                 return select(self, b)
+            if op == "skills":
+                return self.skills.change(body=b)
             if op == "model":
-                if b.get("protocol") == "codex":
-                    b = dict(b, endpoint="")
-                if set(b) != {"protocol", "model", "endpoint"}:
-                    raise ValueError
+                b = self.model_spec(b)
                 self.endpoint(b, 5)
                 self.reset()
                 save(self.config, b)
+                # Reuse only the exact station-verified spec in this session.
+                # Sharing was cleared above. Codex also verifies every turn.
+                cached = b != self.model and b in self.checked_models
                 self.model = b
-                self.selected_model = self.model_error = None
-                self.status = "unchecked"
+                self.selected_model = b["model"] if cached else None
+                self.model_error = None
+                self.status = "ready" if cached else "unchecked"
                 return self.read(path)
             if op == "consent":
                 self.reset(failure=AgentRequestError("consent_missing"))
                 if not isinstance(b["cameras"], list):
                     raise ValueError
+                if "decision_backend" in b:
+                    # Local classifier consent never authorizes the configured planner.
+                    if (set(b) != {"decision_backend", "cameras", "data", "simulated"}
+                            or b["decision_backend"] not in ("clip", "vlm")
+                            or len(b["cameras"]) != 1 or b["cameras"][0] not in w.names
+                            or b["data"] != ["jpeg", "instruction", "queries"]
+                            or b["simulated"] is not self.flags["simulated"]):
+                        raise ValueError
+                    self.decision_consent = (b["decision_backend"], b["cameras"][0])
+                    return dict(b)
                 if b["cameras"] and "models" in b:
                     from .dashboard_compare import grant
                     return grant(self, b)
@@ -570,6 +624,11 @@ class Agent:
                     ):
                         raise ValueError
                     self.consent = b["cameras"]
+                    # Even on simulations, local image scoring needs an explicit
+                    # grant for this exact checked model and this one camera.
+                    if (agreed == self.model and len(self.consent) == 1
+                            and b.get("simulated") is self.flags["simulated"] and self.status == "ready"):
+                        self.decision_endpoint = self.model.copy()
                 return dict(cameras=self.consent, data=DATA if self.consent else [])
             if getattr(w, "commissioned", False):
                 if op == "preview":
@@ -603,10 +662,12 @@ class Agent:
                 tools = schema(w)
             elif op != "model/check":
                 raise ValueError
-            codex = self.model.get("protocol") == "codex"
+            candidate = op == "model/check" and bool(b)
+            spec = self.model_spec(b) if candidate else self.model
+            codex = spec.get("protocol") == "codex"
             token, cancel = self.token, self.cancel
             if op != "compare":
-                endpoint = self.endpoint(self.model, 120 if op == "ask" else (30 if codex else 5))
+                endpoint = self.endpoint(spec, 120 if op == "ask" else (30 if codex else 5))
         if op == "model/check":
             error = None
             try:
@@ -617,18 +678,21 @@ class Agent:
             except (RuntimeError, AttributeError, InterruptedError):
                 ready = False
             with w.lock:
-                if token != self.token:
-                    raise ValueError
-                self.status = "ready" if ready else "unavailable"
-                self.model_error = error
-                self.selected_model = self.model["model"] if ready else None
-                if self.model in self.checked_models:
-                    self.checked_models.remove(self.model)
+                cancel.check()
+                if session != self.session or token != self.token:
+                    raise AgentRequestError("request_cancelled")
+                status = "ready" if ready else "unavailable"
+                selected = spec["model"] if ready else None
+                if spec in self.checked_models:
+                    self.checked_models.remove(spec)
+                if ready:
+                    self.checked_models.append(spec.copy())
+                    self.checked_models = self.checked_models[-12:]
+                if candidate:
+                    return self.model_status(spec, status, selected, error)
+                self.status, self.selected_model, self.model_error = status, selected, error
                 if not ready:
                     self.reset()
-                else:
-                    self.checked_models.append(self.model.copy())
-                    self.checked_models = self.checked_models[-12:]
                 save(self.config, dict(self.model, **self.identity()))
                 return self.read("/v1/agent/model")
         try:
@@ -835,7 +899,7 @@ class Agent:
     def stage(self, run):
         if "protocol" not in run:
             run.update(source="operator", protocol=None, provider=None, selected_model=None)
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + PROPOSAL_TTL_S
         if getattr(self.w, "commissioned", False):
             deadline = self.w.bind(run)
         save(self.root / run["id"] / "run.json", run)
@@ -845,10 +909,16 @@ class Agent:
     def decide(self, op, b):
         w = self.w
         r, expiry = self.pending or (None, 0)
-        if not r or time.monotonic() > expiry:
-            if r:
-                self.invalidate(failure=AgentRequestError("proposal_expired"))
-            raise AgentRequestError("proposal_expired")
+
+        def require_current():
+            self.cancel.check()
+            if not r or time.monotonic() >= expiry:
+                error = AgentRequestError("proposal_expired")
+                if self.pending:
+                    self.invalidate(failure=error)
+                raise error
+
+        require_current()
         if r.get("mode") == "describe" or b != {k: r[k] for k in ("proposal_id", "revision")}:
             raise AgentRequestError("invalid_request")
         status = self.station_status()
@@ -863,8 +933,10 @@ class Agent:
             error = AgentRequestError("revision_changed")
             self.invalidate(failure=error)
             raise error
-        self.pending = None
+        require_current()
         path = self.root / r["id"] / "run.json"
+        if op == "reject" or not self.flags["simulated"]:
+            self.pending = None
         if not self.flags["simulated"]:
             # A review adapter can never authorize execution. A separately
             # commissioned station owns its independent approval and stop gates.
@@ -889,9 +961,13 @@ class Agent:
             dict(provider="direct", execute=False, steps=[r["proposal"]]),
             self.session,
         )["plan"]
-        r.update(state="executing", approval=True, before=w.sample())
+        # Keep the unapproved record until the last dispatch check. STOP
+        # signals cancellation before waiting for this station lock.
+        r = dict(r, state="executing", approval=True, before=w.sample())
         save(path, r)
         w.record_camera = r["camera"]
+        require_current()
+        self.pending = None
         task = w.post(
             f"/v1/plans/{plan['id']}/execute", dict(approve=True), self.session
         )["task"]

@@ -24,7 +24,11 @@ def camera_handler(base):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="roborun dashboard")
+    parser = argparse.ArgumentParser(
+        prog="roborun dashboard",
+        description="Serve the local dashboard. Choose signed-in Codex or a compatible model "
+                    "in the browser. No local model server is required for Codex.",
+    )
     parser.add_argument("--port", type=int, default=18130)
     parser.add_argument("--station")
     parser.add_argument("--t701", action="store_true", help="T701 camera and proposal review, no motor control")

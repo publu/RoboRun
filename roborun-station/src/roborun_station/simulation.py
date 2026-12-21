@@ -82,11 +82,11 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                 self.send_header(
                     "Access-Control-Allow-Headers", "Content-Type, X-RoboRun-Session, X-RoboRun-Sim-Client"
                 )
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Private-Network", "true")
                 self.send_header(
                     "Access-Control-Expose-Headers",
-                    "X-RoboRun-Pip-Interval-Ms, X-RoboRun-Frame-Age-Ms, X-RoboRun-Frame-Redacted, X-RoboRun-Capture-Monotonic-Ns, X-RoboRun-Simulated, X-RoboRun-Frame-SHA256, X-RoboRun-Physical-Accuracy-Eligible",
+                    "X-RoboRun-Decision-Latency-Ms, X-RoboRun-Motor-Access, X-RoboRun-Measurement-Source, X-RoboRun-Pip-Interval-Ms, X-RoboRun-Frame-Age-Ms, X-RoboRun-Frame-Redacted, X-RoboRun-Capture-Monotonic-Ns, X-RoboRun-Simulated, X-RoboRun-Frame-SHA256, X-RoboRun-Physical-Accuracy-Eligible",
                 )
             self.send_header("X-RoboRun-Simulated", str(simulated).lower())
             self.send_header("X-RoboRun-Physical-Accuracy-Eligible", "false")
@@ -106,16 +106,24 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                     "X-RoboRun-Frame-SHA256", hashlib.sha256(data).hexdigest()
                 )
             else:
-                data = json.dumps(
-                    dict(
-                        value,
-                        simulated=simulated,
-                        physical_accuracy_eligible=False,
-                        measurement_source=getattr(world, "source", "simulated" if simulated else "physical"),
-                    ),
-                    allow_nan=False,
-                ).encode()
-                self.send_header("Content-Type", "application/json")
+                source = getattr(world, "source", "simulated" if simulated else "physical")
+                decision = code == 200 and self.command == "POST" and self.path.split("?")[0] == "/v1/agent/decide"
+                strict = "application/vnd.roborun.decision+json"
+                if decision:
+                    if value.get("measurement_source") == "replay":
+                        source = "replay"
+                    self.send_header("X-RoboRun-Decision-Latency-Ms", str(value["latency_ms"]))
+                    self.send_header("X-RoboRun-Motor-Access", "false")
+                    self.send_header("X-RoboRun-Measurement-Source", source)
+                if decision and self.headers.get("Accept") == strict:
+                    # The engine's closed schema carries no station envelope.
+                    self.send_header("Content-Type", strict)
+                    payload = {k: value[k] for k in ("backend", "review_only", "results", "candidate") if k in value}
+                else:
+                    self.send_header("Content-Type", "application/json")
+                    payload = dict(value, simulated=simulated, physical_accuracy_eligible=False,
+                                   measurement_source=source)
+                data = json.dumps(payload, allow_nan=False).encode()
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -142,6 +150,12 @@ def dashboard_handler(world, port, runs_dir, assets=None):
             if self.command == "OPTIONS":
                 return self.respond(200, {})
             try:
+                if self.command == "DELETE":
+                    match = re.fullmatch(r"/v1/agent/skills/([a-f0-9]{32})", path)
+                    if not match or self.headers.get("Content-Length", "0") != "0":
+                        raise ValueError
+                    result = agent.delete_skill(match[1], self.headers.get("X-RoboRun-Session"))
+                    return self.respond(200, result)
                 if self.throttle_thumbnail(path):
                     return self.respond(204, None)
                 body = None
@@ -189,6 +203,6 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                 )
             self.respond(200, value)
 
-        do_POST = do_OPTIONS = do_GET
+        do_DELETE = do_POST = do_OPTIONS = do_GET
 
     return Handler

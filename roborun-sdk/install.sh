@@ -1,12 +1,12 @@
 #!/bin/sh
 # Roborun installer:  curl -fsSL https://roborun.app/install.sh | sh
 #
-# For the 0.1.11 release wheel pair see https://github.com/publu/RoboRun/releases/tag/sdk-v0.1.11
+# For the 0.1.12 release wheel pair see https://github.com/publu/RoboRun/releases/tag/sdk-v0.1.12
 # Installs into ~/.roborun with its own Python, without administrator rights, and puts `roborun` on your PATH. (The simulator
 # needs one system OpenGL package, and USB arms one permission; Roborun prints the exact command when they are missing.)
 # Running it again updates Roborun. To remove it: roborun uninstall
 #
-# ROBORUN_VERSION=V      install that release (roborun --version names it, e.g. 0.1.20261119172831) instead of the latest
+# ROBORUN_VERSION=V      install that release (roborun --version names it, use the version without the tag prefix) instead of the latest
 # ROBORUN_BUILD=ID       install that build instead of the latest
 # ROBORUN_WHEELS=DIR      also look for the packages in DIR
 # ROBORUN_NO_MODIFY_PATH=1  leave your shell settings alone

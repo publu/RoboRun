@@ -266,6 +266,8 @@ class World:
                 side = "left" if self.arm else "base"
                 row["joints"] = {side: [
                     dict(name=self.m.joint(i).name, q=float(self.d.qpos[self.m.jnt_qposadr[i]]),
+                         role=("gripper" if self.arm and self.m.joint(i).name in ("a", "b")
+                               else "arm" if self.arm else "base"),
                          unit="m" if kind == int(mj.mjtJoint.mjJNT_SLIDE) else "rad",
                          q_min=float(self.m.jnt_range[i, 0]) if self.m.jnt_limited[i] else None,
                          q_max=float(self.m.jnt_range[i, 1]) if self.m.jnt_limited[i] else None)

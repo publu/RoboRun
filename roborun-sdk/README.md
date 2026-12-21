@@ -9,10 +9,12 @@ with what it needs to install, start, drive and stop Roborun for you.
 ## 1. Install
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_station-0.1.11-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_sdk-0.1.11-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.12/roborun_station-0.1.12-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.12/roborun_sdk-0.1.12-py3-none-any.whl'
 ```
 
-Use a fresh Python 3.12 environment. For the local dashboard and MuJoCo without sign-in, follow [dashboard setup](docs/dashboard.md).
+Use a fresh Python 3.12 environment. Run `roborun dashboard` and open the printed loopback URL.
+With Codex signed in on the station, choose GPT-6.3 Astra and verify the destination before sharing any camera image.
+Qwen is an optional offline alternative. See [dashboard setup](docs/dashboard.md) for simulation and model options.
 
 ## 2. Sign in
 
