@@ -1,5 +1,5 @@
 'use strict';
-const UI_VERSION="0.1.15";
+const UI_VERSION="0.1.16";
 function refreshAssets(){
   if(getComputedStyle(document.documentElement).getPropertyValue('--ui').trim().replace(/["']/g,'')===UI_VERSION)return false;
   const url=new URL(location.href),key='roborun.ui.'+UI_VERSION;
@@ -19,6 +19,7 @@ const write = (id,value) => $(id).textContent = value;
 const query = new URLSearchParams(location.search);
 const data = ['jpeg','instruction','tools'];
 let base, session, caps, pending, current, lastFrame=0, stamp=0, busy=false, moving=false, modelReady=false, live=false;
+let freshFramesNeeded=0;
 let contact=null, frameAge=0, stopping=false, dispatching=false, actionEpoch=0;
 const terminal=r=>r?.active===false||['done','stopped','failed'].includes(r?.task_state);
 const activeRun=r=>r?.state==='executing'||r?.state==='running';
@@ -105,11 +106,29 @@ function anchor(){
 new ResizeObserver(([e])=>$('stage').style.setProperty('--tools-w',e.target.offsetWidth+'px')).observe(document.querySelector('.tool-row'));
 function scrollCue(el){
   el.classList.toggle('has-start',el.scrollTop>4);
-  el.classList.toggle('has-more',el.scrollHeight-el.clientHeight-el.scrollTop>4);
+  const more=el.scrollHeight-el.clientHeight-el.scrollTop>4;
+  el.classList.toggle('has-more',more);
+  if(more&&el.matches('.history-detail,#models .dialog-body')){
+    // End the fade above a control that would be cut by the bottom edge.
+    const edge=el.getBoundingClientRect().bottom;
+    let fold=0;
+    for(const item of el.querySelectorAll('button,.chip')){
+      const {top,bottom}=item.getBoundingClientRect();
+      if(top<edge&&bottom>edge)fold=Math.max(fold,Math.ceil(edge-top));
+    }
+    el.style.setProperty('--fold',Math.min(fold,el.clientHeight/4)+'px');
+  }
 }
 const cues=new ResizeObserver(entries=>entries.forEach(e=>scrollCue(e.target)));
 for(const el of document.querySelectorAll('#cardScroll,.dialog-body,.history-detail,#runs,#pose,#quickModels,#skillScroll')){
   el.addEventListener('scroll',()=>scrollCue(el),{passive:true});
+  if(el.matches('.history-detail,#models .dialog-body')){
+    el.addEventListener('load',()=>scrollCue(el),true);
+    el.addEventListener('toggle',()=>scrollCue(el),true);
+    el.addEventListener('focusin',ev=>{
+      if(ev.target.matches('button:focus-visible,[role=button]:focus-visible'))ev.target.scrollIntoView({block:'nearest'});
+    });
+  }
   cues.observe(el);
   new MutationObserver(()=>scrollCue(el)).observe(el,{childList:true,subtree:true});
 }
@@ -333,11 +352,12 @@ const categoryLabels=['Vision-language planners','Runs on this computer','Fast c
 const catalogCache=new Map();
 let catalog=null,summaryTag='',catalogTicket=0,catalogLoading=false,legacyCatalog=false;
 let localEntries=[],section='planner',detailId='',detailFocus,scanPending=false,scanTicket=0;
-let quickSignature='',catalogBusy=false,selectedId='',catalogSelection='',catalogHiddenTicket=0;
+let quickSignature='',catalogBusy=false,selectedId='',catalogHiddenTicket=0,catalogToast;
 const catalogBody=$('models').querySelector('.dialog-body');
 function resetCatalog(){
   catalogTicket++;scanTicket++;catalogHiddenTicket++;
-  catalogCache.clear();catalog=null;scanOnLoad=false;summaryTag=selectedId=catalogSelection=quickSignature='';
+  clearTimeout(catalogToast);
+  catalogCache.clear();catalog=null;scanOnLoad=false;summaryTag=selectedId=quickSignature='';
   selectedSpec=null;localEntries=[];catalogBusy=scanPending=catalogLoading=legacyCatalog=false;
   section='planner';closeModelDetails(false);
   $('quickModels').replaceChildren();$('catalogRows').replaceChildren();$('modelSearch').value='';
@@ -434,6 +454,11 @@ function catalogChanged(){
   if(verified)shareText();
 }
 function entryName(e){
+  if(e.category==='policy'&&e.checkpoint){
+    const cp=e.checkpoint;
+    const record=evalData?.policies?.find(p=>p.id===cp.id&&(!cp.source||p.source===cp.source)&&(!cp.run_id||cp.run_id===p.run_id));
+    return policyTitle({...cp,...record,display_name:e.display_name});
+  }
   const label=e.display_name||e.name||e.model||e.provider||'Model';
   return modelDisplay(label);
 }
@@ -458,11 +483,24 @@ function entryState(e){
   }
   return e.state;
 }
+function outsideView(e){
+  const cal=e.calibration;
+  return cal?.applies_to_this_view===false||!!(cal?.view&&cal.view!==$('camera').value);
+}
+function stateLabel(e){
+  const state=entryState(e);
+  if(e.category==='fast_check'&&state!=='unknown'&&state!=='not_installed'){
+    if(fastMethod(e)==='telemetry'&&state==='not_checked'&&rowAction(e))return 'Ready';
+    if(outsideView(e))return 'Not for this view';
+  }
+  return catalogState(state);
+}
 function stateTag(e){
-  const state=entryState(e),tag=node('span',catalogState(state),'state-tag');
+  const state=entryState(e),label=stateLabel(e),tag=node('span',label,'state-tag');
   tag.dataset.state=state;
-  tag.prepend(node('i','','dot '+(['in_use','verified','active'].includes(state)?'good':
-    ['needs_consent','key_not_set','unavailable'].includes(state)?'warn':'')));
+  const tone=label==='Not for this view'?'':label==='Ready'||['in_use','verified','active'].includes(state)?'good':
+    ['needs_consent','key_not_set','unavailable'].includes(state)?'warn':'';
+  tag.prepend(node('i','','dot '+tone));
   return tag;
 }
 function modelProvenance(e){
@@ -511,8 +549,9 @@ function catalogLine(e){
   const state=entryState(e);
   if(e.category==='fast_check'){
     const ms=e.latency?.source==='measured'?e.latency.last_ms:null,cal=e.calibration;
-    const calibration=cal?.applies_to_this_view===false?"Not calibrated for this view · answers Can't tell":
-      cal?.calibrated&&cal.applies_to_this_view===true&&cal.domain?'Calibrated for '+String(cal.domain).replaceAll('_',' '):'';
+    const calibration=outsideView(e)?"Not calibrated for this view · answers Can't tell":
+      cal?.calibrated&&cal.applies_to_this_view===true&&cal.domain?
+        'Calibrated for '+String(cal.domain).replaceAll('_',' ')+' · '+titleCase(cal.view||$('camera').value)+' view':'';
     return [calibration,Number.isFinite(ms)?formatLatency(ms,true)+' last':'Not run yet',
       Number.isFinite(ms)&&Number.isFinite(e.budget_ms)&&ms>e.budget_ms?'over '+formatLatency(e.budget_ms,true)+' budget':''].filter(Boolean).join(' · ');
   }
@@ -523,10 +562,11 @@ function catalogLine(e){
       return state==='connected_not_activated'?'Endpoint connected · no motion':e.endpoint_supported?'Connect a policy endpoint for review.':'Review corrected runs in History.';
     }
     if(!Number.isFinite(p?.heldout_mse))return 'Not evaluated';
-    const ratio=p.vs_baseline;
-    const verdict=!Number.isFinite(ratio)?'':ratio===1?'Matches baseline':ratio===0?'Zero error':
-      +(ratio>1?ratio:1/ratio).toPrecision(3)+'× '+(ratio>1?'worse':'better')+' than baseline';
-    return ['Held-out MSE '+mse(p.heldout_mse),verdict,p.trust==='too_few_frames'?'Too few to trust':''].filter(Boolean).join(' · ');
+    const frames=Number.isFinite(p.frames)?p.frames+' held-out frame'+(p.frames===1?'':'s'):'';
+    if(baseline(p)||e.display_name==='Baseline')return ['Reference',frames].filter(Boolean).join(' · ');
+    const ratio=p.vs_baseline??(p.baseline_mse>0?p.heldout_mse/p.baseline_mse:null);
+    const verdict=policyComparison(ratio);
+    return [verdict||'Evaluated',p.trust==='too_few_frames'?'Too few to trust':''].filter(Boolean).join(' · ');
   }
   if(state==='key_not_set')return validVariable(e.requires?.key_env)?'Set '+e.requires.key_env+' on the station, then check':'Set credentials on the station.';
   if(state==='not_installed')return 'Install on the station before checking.';
@@ -555,7 +595,11 @@ function rowAction(e){
     if(e.trainable&&can('open_history'))return 'open_history';
     return '';
   }
-  if(e.category==='fast_check')return compatibleCamera(e)&&can('use_for_fast_check')&&fastMethod(e)&&e.scope?.motor_access===false&&e.scope.review_only===true?'use_for_fast_check':'';
+  if(e.category==='fast_check'){
+    const available=e.requires?.installed!==false&&state!=='unavailable'&&!outsideView(e);
+    return available&&compatibleCamera(e)&&can('use_for_fast_check')&&fastMethod(e)&&
+      e.scope?.motor_access===false&&e.scope.review_only===true?'use_for_fast_check':'';
+  }
   if(e.scope?.motor_access===true||state==='in_use')return '';
   if(state==='key_not_set')return can('copy_key_name')&&validVariable(e.requires?.key_env)?'copy_key_name':'';
   if(!compatibleCamera(e))return '';
@@ -601,19 +645,17 @@ function rowFor(e,quick=false){
   };
   const note=node('span',quick?quickProvenance(e):modelProvenance(e),'catalog-origin');
   const line=node('span',catalogLine(e),'catalog-line');
-  if(e.latency?.source==='measured'&&Number.isFinite(e.budget_ms)&&e.latency.last_ms>e.budget_ms)line.classList.add('warn');
-  if(e.category==='fast_check'&&e.calibration?.applies_to_this_view===false)line.classList.add('warn');
+  if(e.latency?.source==='measured'&&Number.isFinite(e.latency.last_ms)&&Number.isFinite(e.budget_ms)&&e.latency.last_ms>e.budget_ms)line.classList.add('warn');
+  if(e.category==='fast_check'&&(e.latency?.source!=='measured'||!Number.isFinite(e.latency.last_ms)))line.classList.add('muted');
   info.append(note,line);
   if(act)row.append(actionButton(e,act,quick));
   return row;
 }
 function recommend(container){
-  const choices=container.querySelectorAll('.catalog-action');
-  const choice=[...choices].find(b=>b.dataset.action==='use')||
-    [...choices].find(b=>b.dataset.action==='check')||choices[0];
-  const recommended=choice||container.querySelector('.catalog-empty button')||
-    (container.id==='catalogRows'&&section==='local'?$('rescan'):null);
-  recommended?.classList.add('primary');
+  for(const action of ['use','check','use_for_fast_check']){
+    const next=container.querySelector('.catalog-action[data-action="'+action+'"]:enabled');
+    if(next){next.classList.add('primary');return}
+  }
 }
 function quickEntries(){
   const choices=[...categoryRows('planner'),...categoryRows('local')].filter(e=>compatibleCamera(e)&&
@@ -673,9 +715,12 @@ function renderCatalog(){
     if(selected)rows.setAttribute('aria-labelledby',tab.id);
   }
   show('rescan',section==='local');write('rescan',scanPending?'Scanning…':'Rescan');
-  const visible=categoryRows(section).filter(e=>!filter||[entryName(e),e.family,e.provider,e.model,catalogState(entryState(e))].join(' ').toLowerCase().includes(filter));
+  const visible=categoryRows(section).filter(e=>!filter||[entryName(e),e.family,e.provider,e.model,stateLabel(e)].join(' ').toLowerCase().includes(filter));
   const list=document.createDocumentFragment();
-  let divided=false;
+  // When no checkpoint precedes the families, use the existing context line
+  // for their heading instead of displacing the first catalog row.
+  let divided=section==='policy'&&visible.length>0&&visible.every(e=>e.kind==='family');
+  show('familyContext',divided);
   for(const e of visible){
     if(section==='policy'&&e.kind==='family'&&!divided){
       divided=true;list.append(node('p','Compatible families','family-label'));
@@ -691,15 +736,8 @@ function renderCatalog(){
   const focus=document.activeElement,focusId=focus?.closest('.catalog-row')?.dataset.id;
   rows.replaceChildren(list);
   const cards=[...rows.querySelectorAll('.catalog-row')];
-  const first=cards.find(c=>c.dataset.id===detailId)||cards.find(c=>c.dataset.id===catalogSelection)||
-    cards.find(c=>['active','in_use'].includes(c.dataset.state))||cards.find(c=>c.querySelector('.catalog-action'))||cards.find(c=>c.querySelector('[role=button]'));
-  first?.classList.add('selected');
-  if(first&&!detailId&&!rows.querySelector('.catalog-action')&&section==='planner'&&first.dataset.state==='in_use'){
-    const active=visible.find(e=>e.id===first.dataset.id);
-    const button=node('button','Open in Evals ›','catalog-action');
-    button.onclick=()=>openModelEvals(active);first.append(button);
-  }
-  $('rescan').classList.remove('primary');
+  const active=cards.find(c=>['active','in_use'].includes(c.dataset.state));
+  active?.classList.add('selected');
   if(!detailId)recommend(rows);
   if(focusId)cards.find(c=>c.dataset.id===focusId)?.querySelector(focus.matches('button')?'.catalog-action':'.catalog-info')?.focus({preventScroll:true});
   const hidden=catalog?.hidden_incompatible;
@@ -727,7 +765,8 @@ function showModels(kind='planner'){
   if(kind!=='local')loadCatalog();
 }
 function setSection(kind){
-  section=kind;catalogSelection='';scanOnLoad=false;
+  clearTimeout(catalogToast);
+  section=kind;scanOnLoad=false;
   delete $('catalogStatus').dataset.offline;
   write('catalogStatus','');$('incompatible').open=false;
   if(detailId)closeModelDetails(false);
@@ -766,7 +805,14 @@ async function rescanLocal(){
         else for(const model of s.models)localEntries.push({...info,id:'local:'+s.port+':'+model,model,display_name:model,state:'not_checked'});
       }
     }else await Promise.reject(Error());
-    if(section==='local')write('catalogStatus','Local models updated.');
+    if(section==='local'){
+      const message='Local models updated.';
+      clearTimeout(catalogToast);
+      write('catalogStatus',message);
+      catalogToast=setTimeout(()=>{
+        if($('catalogStatus').textContent===message)write('catalogStatus','');
+      },2000);
+    }
   }catch{
     if(version===generation&&ticket===scanTicket&&section==='local')write('catalogStatus','Could not rescan local servers. Try again.');
   }finally{
@@ -789,7 +835,7 @@ function closeModelDetails(restore=true){
 function openModelDetails(id,trigger,edit=false){
   const e=entries().find(x=>x.id===id);
   if(!e||!$('models').open||entryState(e)==='unknown')return;
-  detailId=catalogSelection=id;detailFocus=trigger;
+  detailId=id;detailFocus=trigger;
   const drawer=$('modelDrawer'),box=$('modelDetail'),actions=$('modelActions'),act=rowAction(e);
   const policy=e.category==='policy',custom=e.family==='byo'&&(!e.provider||e.id.includes('custom'));
   const preset=e.id.startsWith('planner:preset:')||!!e.preset;
@@ -802,7 +848,7 @@ function openModelDetails(id,trigger,edit=false){
   const field=(name,value)=>{
     if(value!=null&&value!=='')details.append(node('dt',name),node('dd',value));
   };
-  field('State',catalogState(entryState(e)));
+  field('State',stateLabel(e));
   field('Cameras',e.cameras?.map(c=>titleCase(c.id||c)).join(', '));
   if(e.checked_at)field('Checked',relativeTime(e.checked_at));
   if(isPlanner(e)){
@@ -829,11 +875,12 @@ function openModelDetails(id,trigger,edit=false){
     if(Number.isFinite(e.required_runs))field('Runs needed',e.required_runs);
   }
   if(e.checkpoint){
+    field('Checkpoint',e.checkpoint.id);
     field('Held-out MSE',mse(e.checkpoint.heldout_mse));
     if(Number.isFinite(e.checkpoint.baseline_mse))field('Baseline MSE',mse(e.checkpoint.baseline_mse));
     field('Frames',e.checkpoint.frames);field('Trained',e.checkpoint.trained_at?relativeTime(e.checkpoint.trained_at):e.checkpoint.id==='hold-v1'?'Built-in':'—');
   }
-  if(e.calibration?.applies_to_this_view===true&&e.calibration.domain)field('Calibration',titleCase(e.calibration.domain));
+  if(e.calibration?.applies_to_this_view===true&&!outsideView(e)&&e.calibration.domain)field('Calibration',titleCase(e.calibration.domain));
   write('modelDetailKind',categoryLabels[categories.indexOf(e.category)]);
   write('modelDetailTitle',entryName(e));
   box.replaceChildren(node('p',modelProvenance(e)));
@@ -858,7 +905,6 @@ function openModelDetails(id,trigger,edit=false){
     show('protocolField',!fixed);show('modelField',true);
     show('keyField',!fixed&&!e.legacy);$('name').required=!$('modelField').hidden;
     $('settings').dataset.id=e.id;
-    $('saveModel').classList.add('primary');
   }else{
     if(act&&act!=='setup')actions.append(actionButton(e,act));
     if(policy&&act==='setup'){
@@ -877,10 +923,14 @@ function openModelDetails(id,trigger,edit=false){
     compare.disabled=!spec||!checkedModels.has(modelKey(spec))||checkedModels.size<2||!compatibleCamera(e);
     if(compare.disabled)compare.title='Check this model and one other model first.';
     compare.onclick=()=>openCompare(null,spec);
+    if(!setup&&(!compare.disabled||entryState(e)==='in_use')){
+      compare.classList.add('primary');
+      if(compare.disabled)box.append(node('p','Check a second compatible model to compare on one frame.','hint'));
+    }
     actions.append(compare);
     const evals=node('button','Open in Evals ›','text-button');evals.onclick=()=>openModelEvals(e);actions.append(evals);
   }
-  if(!setup)actions.querySelector('button:enabled')?.classList.add('primary');
+  if(!setup&&!actions.querySelector('.primary'))recommend(actions);
   catalogBody.inert=true;show('modelDrawer',true);show('modelShade',true);
   renderCatalog();drawer.scrollTop=0;
   const focus=setup?($('endpoint').readOnly?$('name'):$('endpoint')):$('modelDrawerClose');
@@ -1179,6 +1229,8 @@ function unitText(text){
 }
 function humanReason(raw){
   const text=unitText(raw);
+  const gripper=/^(left|right) gripper absolute motor angle,\s*([+-]?\d+(?:\.\d+)?) closed,\s*([+-]?\d+(?:\.\d+)?) open\.?$/i.exec(text);
+  if(gripper)return titleCase(gripper[1])+' gripper · '+unitText(gripper[2]+' rad closed to '+gripper[3]+' rad open');
   if(/\b(?:low|table)[ _-]+z\b/i.test(text.replaceAll('_',' '))){
     return 'Table clearance unknown · table height not reported';
   }
@@ -1189,6 +1241,7 @@ function humanReason(raw){
 function toolDescription(tool){
   const xyz=/\bxyz delta in (?:the )?base frame\b/i.test(tool.description||'');
   const description=xyz?'X, Y, Z change, orientation kept':humanReason(tool.description||'');
+  if(description.startsWith(toolLabel(tool)+' · ')&&description.endsWith('° open'))return description;
   const bounds=toolRanges(tool);
   return [toolLabel(tool),description,xyz?bounds.replace(/ per axis$/,''):bounds].filter(Boolean).join(' · ');
 }
@@ -1683,20 +1736,21 @@ function updateSharing(){
   if($('shareBar').hidden===!!visible){show('shareBar',visible);resizeInput()}
 }
 function controls(){
-  const elapsed=performance.now()-lastFrame+frameAge;
-  const failed=caps?.cameras?.some(c=>c.id===$('camera').value&&c.state==='failed');
+  const camera=cameraState(),elapsed=camera.elapsed*1000,failed=camera.failed;
+  if(!lastFrame)freshFramesNeeded=0;
+  else if(!freshFramesNeeded&&(!freshAge(camera.elapsed)||camera.stale&&!camera.stationStale))freshFramesNeeded=2;
+  refreshRetry(camera);
   const fresh=live&&!lost&&!failed&&elapsed<3000&&lastFrame>0;
   const locked=busy||moving||stopping||critical;
   const waiting=waitingForFeedback();
   const ready=planState();
   platformControls(locked,fresh);
   if(!$('actions').hidden)fastControls();
-  const camera=cameraState();
   const hold=holdDraft($('instruction').value);
   const queue=hold&&(waiting||camera.stale)&&live&&!lost;
   const questions=caps?.describe_allowed!==false&&caps?.scene_allowed!==false;
   if($('questionsOnly').hidden===waiting){show('questionsOnly',waiting);resizeInput()}
-  $('questionsOnly').title=feedbackReason()+' · Open Diagnostics';
+  $('questionsOnly').title=feedbackReason(camera)+' · Open Diagnostics';
   show('askQuestion',!!retry?.held&&questions);
   $('askQuestion').disabled=locked||!fresh||!sharing||!modelReady||!!pending||!questions;
   $('send').disabled=!!pending||!fresh||!sharing||!modelReady||locked||!!retry?.until||
@@ -1738,7 +1792,9 @@ function controls(){
   }
   const stale=!fresh||camera.stale;
   const state=lost?'Connection lost':live?(camera.stationStale?'Station: stale':stale?'Stale':'Live'):($('monitor').hidden?'Offline':'Read-only');
-  const ageText=camera.stationStale?ageWithLimit(camera.stationAge):camera.age;
+  const ageText=camera.stationStale?ageWithLimit(camera.stationAge):
+    camera.recovering?(2-freshFramesNeeded)+' of 2 fresh frames · limit '+limitLabel(browserLimit()):
+    stale?ageWithLimit(camera.age,browserLimit()):ageLabel(camera.age);
   const retained=live&&!lost&&lastFrame>0&&elapsed<5000&&(failed||elapsed>=1000);
   write('fresh',contact?state+' · Frame age '+ageText+' · Last contact '+ago((Date.now()-contact)/1000):'');
   show('image',fresh||retained);show('empty',!fresh&&!retained);
@@ -1765,7 +1821,7 @@ function controls(){
   }
   const hint=critical?'Esc retries Stop':moving||stopping?'Esc stops':retry?.until?retryMessage(retry):reviewing?'Review the proposal':
     !modelReady?'Check '+model+' to start':!sharing?'Allow sharing with '+model+' to start':
-    waiting||queue?feedbackReason()+'. '+(!$('askQuestion').hidden&&!$('askQuestion').disabled?'Questions work. Motion waits.':queue?'Motion waits.':questions?'Visual questions only.':'Requests wait.'):'Enter to send · Esc stops';
+    waiting||queue?feedbackReason(camera)+'. '+(!$('askQuestion').hidden&&!$('askQuestion').disabled?'Questions work. Motion waits.':queue?'Motion waits.':questions?'Visual questions only.':'Requests wait.'):'Enter to send · Esc stops';
   write('caption',hint.includes(model)?hint:hint+' · '+model);
   $('caption').title=$('caption').textContent;
   show('firstLoop',live&&!(modelReady&&sharing)&&!locked&&!loopComplete&&!pending&&$('activity').hidden&&$('shareBar').hidden);
@@ -1854,7 +1910,7 @@ const defaultPipMs=2300;
 let thumbnailBusy=false,nextTile=0,pipRtt=0,pipTimer;
 // Only a small, labeled preview survives a reload in this tab. It cannot renew
 // a camera stamp, satisfy a readiness check, or be submitted as a capture.
-const tileCacheKey='roborun.reload-tiles';
+const tileCacheKey='roborun.reload-tiles',previewLifetime=30000;
 const tileScope=()=>JSON.stringify([base,caps?.instance,caps?.profile,caps?.simulated]);
 let reloadTiles;
 try{
@@ -1864,16 +1920,23 @@ try{
 }catch{/* A private tab may block storage. */}
 function rememberTiles(){
   if(!live||lost||critical||!caps?.instance)return;
-  const images=[];
-  try{
-    for(const [id,{img,last,stamp}] of thumbnails){
-      if(!stamp||!last||img.hidden||!img.naturalWidth||performance.now()-last>12000)continue;
+  const images=[],now=Date.now();
+  for(const [id,{img,tile,last,stamp,cached,previewAt}] of thumbnails){
+    if(tile.classList.contains('offline')||!img.naturalWidth||!img.complete)continue;
+    if(!cached&&(!stamp||!last))continue;
+    // Keep the original age across quick successive reloads. A tile hidden by
+    // the normal preview timeout may still have a usable, labeled image.
+    const at=cached?previewAt:Math.min(previewAt??now,now-(performance.now()-last));
+    if(!Number.isFinite(at)||at>now||now-at>=previewLifetime)continue;
+    try{
       const canvas=document.createElement('canvas'),scale=Math.min(1,280/img.naturalWidth,210/img.naturalHeight);
       canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(img.naturalHeight*scale);
       canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
-      images.push([id,canvas.toDataURL('image/jpeg',.78)]);
-    }
-    if(images.length)sessionStorage.setItem(tileCacheKey,JSON.stringify({scope:tileScope(),at:Date.now(),images}));
+      images.push([id,canvas.toDataURL('image/jpeg',.78),at]);
+    }catch{/* An unreadable preview must not discard the other cameras. */}
+  }
+  try{
+    if(images.length)sessionStorage.setItem(tileCacheKey,JSON.stringify({scope:tileScope(),images}));
   }catch{/* The next page can always wait for new frames. */}
 }
 // Browser-initiated reloads can skip the Navigation API's navigate event.
@@ -1884,15 +1947,21 @@ window.navigation?.addEventListener('navigate',event=>{
 });
 window.addEventListener('pagehide',event=>{if(!leavingTab&&!event.persisted)rememberTiles()});
 function restoreTiles(){
-  const saved=reloadTiles;reloadTiles=null;
-  if(!caps.instance||saved?.scope!==tileScope()||Date.now()-saved.at>30000||!Array.isArray(saved.images))return;
+  const saved=reloadTiles;
+  if(!saved)return;
+  reloadTiles=null;
+  if(!caps.instance||saved.scope!==tileScope()||!Array.isArray(saved.images))return;
+  const later=[],now=Date.now();
   for(const item of saved.images){
     if(!Array.isArray(item))continue;
-    const [id,src]=item,entry=thumbnails.get(id);
-    if(!entry||entry.stamp||entry.tile.classList.contains('offline')||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(src))continue;
-    entry.cached=true;entry.img.src=src;entry.img.hidden=false;
+    const [id,src,at=saved.at]=item,entry=thumbnails.get(id);
+    if(!Number.isFinite(at)||at>now||now-at>=previewLifetime||id===$('camera').value)continue;
+    if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(src)||entry?.stamp)continue;
+    if(!entry||entry.tile.classList.contains('offline')){later.push(item);continue}
+    entry.cached=true;entry.previewAt=at;entry.img.src=src;entry.img.hidden=false;
     updateTile(id,entry);
   }
+  if(later.length)reloadTiles={scope:saved.scope,images:later};
 }
 function scheduleThumbnail(delay=defaultPipMs){
   clearTimeout(pipTimer);
@@ -1908,7 +1977,7 @@ function updateTile(id,entry){
   const cached=entry.cached&&!offline;
   const waiting=!offline&&!cached&&(img.hidden||!entry.last);
   tile.classList.toggle('cached',!!cached);
-  const dim=tile.classList.contains('dark'),stale=cameraState(id).stationStale;
+  const dim=tile.classList.contains('dark'),camera=cameraState(id),stale=camera.stationStale;
   const collapsed=!offline&&(waiting||dim)&&!entry.expanded;
   tile.classList.toggle('waiting',waiting);
   tile.classList.toggle('expanded',!!entry.expanded);
@@ -1916,7 +1985,7 @@ function updateTile(id,entry){
   toggle.hidden=offline||!waiting&&!dim&&!entry.expanded;
   toggle.textContent=entry.expanded?'Collapse':'Show anyway';
   toggle.setAttribute('aria-pressed',String(!!entry.expanded));
-  const state=lost?'Connection lost':offline?'Offline':stale?'Station: stale · '+ageWithLimit(cameraState(id).stationAge):waiting?'Waiting':dim?'Dark':cached?'Last frame':'';
+  const state=lost?'Connection lost':offline?'Offline':stale?'Station: stale · '+ageWithLimit(camera.stationAge):cached?'Last frame':waiting?'Waiting':dim?'Dark':'';
   tile.classList.toggle('station-stale',stale);
   tile.querySelector('.tile-label').textContent=titleCase(id)+(state?' · '+state:'');
 }
@@ -1934,7 +2003,7 @@ function renderCameras(){
     if(!thumbnails.has(c.id)){
       const tile=node('button','','camera-tile'),img=new Image();
       img.alt='';img.hidden=true;
-      tile.append(img,node('span',c.id,'tile-label'),node('span','⌟','tile-expand'));
+      tile.append(img,node('span',c.id,'tile-label'));
       tile.onclick=()=>{
         if($('camera').disabled||tile.disabled)return;
         $('camera').value=c.id;$('camera').dispatchEvent(new Event('change'));
@@ -1964,6 +2033,7 @@ function renderCameras(){
     if(offline||(!entry.cached&&!entry.held&&performance.now()-entry.last>12000))entry.img.hidden=true;
     updateTile(c.id,entry);
   }
+  restoreTiles();
 }
 function refreshThumbnail(){
   if(!live||lost||document.hidden||!lastFrame||performance.now()-lastFrame+frameAge>750)return scheduleThumbnail();
@@ -2018,7 +2088,11 @@ async function frame(secondary){
     const calibration=typeof card.calibration==='string'?card.calibration:card.calibration?'metadata available':'unavailable';
     const proof=cam+' · '+img.naturalWidth+' × '+img.naturalHeight+' · '+(caps.simulated?'Rendered':(card.pose_verified?'Pose available':'Pose unverified')+' · Calibration '+calibration)+' · '+captured+' ns · SHA-256 '+digest;
     proofs.set(cam,proof);
-    if(entry){entry.cached=false;entry.stamp=captured;entry.last=performance.now();return}
+    if(entry){entry.cached=false;entry.stamp=captured;entry.last=performance.now();entry.previewAt=Date.now()-age;return}
+    // Only distinct, attested primary frames count toward recovery. A poll,
+    // thumbnail or re-render cannot turn a stale preview green.
+    if(!freshAge(age/1000))freshFramesNeeded=2;
+    else if(freshFramesNeeded)freshFramesNeeded--;
     stamp=captured;lastFrame=performance.now();contact=new Date();frameAge=age;
     if($('telemetry').open)renderCameras();
     else write('capture',proof);
@@ -2410,15 +2484,25 @@ function cameraLimit(){
   const limit=caps?.camera_stale_after_s;
   return Number.isFinite(limit)&&limit>0?limit:null;
 }
-function freshAge(age){return Number.isFinite(age)&&age>=0&&age<Math.min(.5,cameraLimit()??.5)}
-function ageWithLimit(value){
-  const limit=cameraLimit();
-  return value+(limit==null?'':' · limit '+(limit<.1?formatLatency(limit*1000):limit+' s'));
+const browserLimit=()=>Math.min(.5,cameraLimit()??.5);
+function freshAge(age){return Number.isFinite(age)&&age>=0&&age<browserLimit()}
+function limitLabel(limit){return limit<.1?formatLatency(limit*1000):limit+' s'}
+function ageWithLimit(age,limit=cameraLimit()){
+  const known=Number.isFinite(age)&&age>=0;
+  let label=known?ageLabel(age):'unavailable';
+  if(limit==null)return label;
+  let threshold=limitLabel(limit);
+  if(known&&limit>=.1&&(label===threshold||age.toFixed(1)===limit.toFixed(1))){
+    label=age.toFixed(2)+' s';
+    threshold=limit.toFixed(2)+' s';
+    if(label===threshold)label=(age<limit?'<':'≥')+label;
+  }
+  return label+' · limit '+threshold;
 }
 function ageLabel(age){return age<.1?formatLatency(age*1000):(Math.floor(age*10)/10).toFixed(1)+' s'}
 function ago(age){return age<1?'just now':Math.floor(age)+' s ago'}
 function poseStatus(camera){
-  const age=(performance.now()-poseTime)/1000;
+  const age=(camera.now-poseTime)/1000;
   $('pose').toggleAttribute('data-lost',lost);
   $('poseViz').toggleAttribute('data-stale',age>1);
   show('noPose',lost);
@@ -2491,7 +2575,9 @@ function poseReadings(t,gate){
     if(Array.isArray(pos))add('Tool XYZ',xyzText(pos));
     add('Gripper',t.gripper_rad!=null?degrees(t.gripper_rad):t.gripper_m!=null?+fixed(t.gripper_m*1000,1)+' mm':t.gripper);
     if(t.base)add('Base','x '+fixed(t.base.x,2)+' m · y '+fixed(t.base.y,2)+' m · '+Math.round(t.base.yaw*180/Math.PI)+'°');
-    add('Force',t.force_n,' N');
+    if(t.force_n?.pad_a!=null||t.force_n?.pad_b!=null){
+      for(const [label,value] of padReadings(t.force_n))add(label,+fixed(value,2),' N');
+    }else add('Force',t.force_n,' N');
     const limits=jointData(t,null,t.base?'base':'left');
     if(limits.some(Boolean)){
       rows.push(jointStrip(limits,t.base?'base':'left'));
@@ -2523,7 +2609,8 @@ function feedback(s){
   const cameraTime=c=>{
     const age=c.age_s,known=Number.isFinite(age);
     if(c.state!=='streaming')return known?'Last frame '+(age>=60?Math.floor(age/3600)+' h '+Math.floor(age%3600/60)+' min':ageLabel(age))+' ago':'—';
-    return [known?(cameraState(c.id).stationStale?ageWithLimit(ageLabel(age)):ageLabel(age)):'',Number.isFinite(c.fps)?fixed(c.fps,1)+' fps':''].filter(Boolean).join(' · ')||'—';
+    const stale=cameraState(c.id).stationStale||cameraLimit()!=null&&age>=cameraLimit();
+    return [known?(stale?ageWithLimit(age):ageLabel(age)):'',Number.isFinite(c.fps)?fixed(c.fps,1)+' fps':''].filter(Boolean).join(' · ')||'—';
   };
   grid('cameraHealth',[['Camera','Stream','Age / rate','Resolution'],...caps.cameras.map(c=>[
     titleCase(c.id),titleCase(c.state||'Available'),cameraTime(c),c.width&&c.height?c.width+' × '+c.height:'—'
@@ -2537,7 +2624,6 @@ function feedback(s){
   caps.motion_gate=gate;caps.telemetry=s.telemetry;
   caps.workspace_bounds_m=s.workspace_bounds_m??gate?.workspace_bounds_m??s.telemetry?.workspace_bounds_m;
   caps.joint_limits=s.joint_limits??s.telemetry?.joint_limits;
-  if(retry&&(!s.ok||s.ready===false||!cameraReady(retry)))retry.since=0;
   caps.compatible_models=s.compatible_models??caps.compatible_models;
   if(s.catalog_etag&&s.catalog_etag!==summaryTag&&!catalogBusy&&!scanPending&&!catalogLoading){
     summaryTag=s.catalog_etag;loadCatalog();
@@ -2606,10 +2692,15 @@ function feedback(s){
   if(!critical&&!moving&&!stopShown&&!['Unknown','Failed'].includes($('motion').textContent))write('motion','');
   write('sensors',telemetry(s.telemetry||{}));controls();
 }
+function padReadings(force){
+  if(force.pad_a===0&&force.pad_b===0&&Object.keys(force).length===2)return [['Gripper pads',0]];
+  return Object.entries(force).filter(([,value])=>Number.isFinite(value))
+    .map(([k,value])=>[k==='pad_a'?'Left pad':k==='pad_b'?'Right pad':titleCase(k),value]);
+}
 function telemetry(t){
   const lines=[];
   if(caps.sensors.includes('tactile')&&t.force_n)
-    lines.push(...Object.entries(t.force_n).map(([k,v])=>k+' '+v.toFixed(2)+' N'));
+    lines.push(...padReadings(t.force_n).map(([k,v])=>k+' '+(+fixed(v,2))+' N'));
   if(caps.sensors.includes('odometry')&&t.base)
     lines.push('Odometry '+Object.entries(t.base).map(([k,v])=>k+' '+(k==='yaw'?degrees(v):fixed(v,3)+' m')).join('  '));
   if(caps.sensors.includes('joint_tracking')&&t.tracking_error)
@@ -2752,7 +2843,7 @@ async function connectStation(){
       $('primitive').onchange();
     }
     pill('robot','Connected',true);$('connect').close();show('work',true);show('agentDetails',true);
-    emergency(false);$('stop').disabled=false;live=true;feedback(caps);restoreTiles();frame();loadEvals();loadCatalog();
+    emergency(false);$('stop').disabled=false;live=true;feedback(caps);frame();loadEvals();loadCatalog();
   }catch{
     if(version!==generation)return;
     disconnect();
@@ -3102,6 +3193,7 @@ async function recent(){
   const {runs}=await api('runs');
   if(epoch!==actionEpoch)return;
   summaries=runs;runs.forEach(rememberEval);
+  if($('models').open&&section==='policy')renderCatalog();
   $('runs').replaceChildren(...runs.map(r=>{
     const button=document.createElement('button');
     button.className='history-entry';button.dataset.id=r.id;button.dataset.state=r.state==='aborted'?'stopped':r.state;
@@ -3137,27 +3229,24 @@ function validationText(value){
 function validationDetail(value){
   return typeof value==='string'&&value.trim()&&value.length<=500?value.trim():'Did not match the tool schema.';
 }
+let retryTimer;
 function cancelRetry(){
+  clearTimeout(retryTimer);
   if(!retry)return;
   if(!retry.revision)show('activity',false);
   retry=null;show('askQuestion',false);show('retryRow',false);$('retryAsk').removeAttribute('aria-label');$('retryAsk').classList.add('primary');
   $('retryStatus').classList.remove('armed');
   if(live&&!critical&&!lost)pill('robot',waitingForFeedback()?'Waiting':'Connected',!waitingForFeedback());
 }
-function heldDetail(job){
-  const age=job.cameraIssue?'Station frame age '+ageWithLimit(cameraState(job.named).stationAge)+'. ':'';
+function heldDetail(job,subject=cameraState(job.named)){
+  const age=job.cameraIssue?'Station frame age '+ageWithLimit(subject.stationAge)+'. ':'';
   return age+'Your request is kept.'+(job.noImage?' No image was sent.':'');
 }
-function cameraReady(job){
-  if(cameraState(job.named).stationStale||cameraState(job.camera).stale)return false;
+function cameraReady(job,primary=cameraState(job.camera),subject=job.named===primary.id?primary:cameraState(job.named,primary.now)){
   const c=caps.cameras.find(c=>c.id===job.named);
-  const primary=caps.cameras.find(c=>c.id===job.camera);
-  if(!c||c.state&&c.state!=='streaming'||primary?.state==='failed'||c.age_s!=null&&!freshAge(c.age_s))return false;
-  if(!Number.isFinite(c.age_s)){
-    const age=job.named===job.camera?performance.now()-lastFrame+frameAge:performance.now()-(thumbnails.get(job.named)?.last||-Infinity);
-    if(!freshAge(age/1000))return false;
-  }
-  return lastFrame>job.failedAt&&performance.now()-lastFrame+frameAge<1000;
+  if(!c||c.state&&c.state!=='streaming'||primary.stale||subject.stationStale)return false;
+  if(c.age_s!=null&&!freshAge(c.age_s)||!freshAge(subject.stationAge??subject.elapsed))return false;
+  return lastFrame>job.failedAt&&primary.elapsed<1;
 }
 function offerRetry(code,error,request){
   if(request.edit!==editNumber||request.instruction!==$('instruction').value)return;
@@ -3176,15 +3265,15 @@ function offerRetry(code,error,request){
   write('readinessDetail',job.title);
   write('answer',heldDetail(job));
   if(request.retried){
-    job.expired=true;write('retryAsk','Try again');show('cameraHelp',true);
+    job.expired=true;write('retryAsk','Waiting…');show('cameraHelp',true);
     write('cameraHelp','Camera health');
   }else armRetry(job);
 }
 function armRetry(job){
-  job.until=performance.now()+30000;job.since=0;job.expired=false;
+  job.until=performance.now()+30000;job.since=0;job.expired=job.expiredByTime=job.recovered=false;
   const name=titleCase(job.named);
   write('retryStatus',retryMessage(job));
-  $('retryStatus').classList.add('armed');write('retryAsk','Cancel');
+  $('retryStatus').classList.add('armed');$('retryAsk').disabled=false;write('retryAsk','Cancel');
   $('retryAsk').setAttribute('aria-label','Cancel retry');$('retryAsk').classList.remove('primary');
   show('cameraHelp',job.cameraIssue&&drops>=2);write('cameraHelp','Camera health');
   if(job.cameraIssue&&drops>=2)write('answer',name+' camera dropped '+drops+' times. '+heldDetail(job));
@@ -3194,35 +3283,37 @@ $('cameraHelp').onclick=()=>{
 };
 // While feedback is missing, ambiguity must never turn a command into image sharing.
 function visualQuestion(text){
-  // A single visual question must match in full. Unsupported wording stays local.
-  const raw=text.normalize('NFKC').trim().toLowerCase();
-  if(!raw||raw.length>220||/[\r\n]/.test(raw))return false;
-  const words=raw.replace(/^what['’]s\b/,'what is').replace(/\s+/g,' ').replace(/^please /,'').replace(/[?.]$/,'').trim();
-  if(!/^[a-z ]+$/.test(words)||caps?.tools?.some(t=>t.name&&(' '+words+' ').includes(' '+t.name.toLowerCase().replaceAll('_',' ')+' ')))return false;
-  if(/^(what (can|do) you see|what does the (camera|image|picture|photo) show|what is (this|that|visible|shown))$/.test(words))return true;
-  const start=/^(?:describe|list|count|identify|read|show me|tell me about|what (?:is|are|can you see|do you see)|where (?:is|are)|what colou?rs? (?:is|are)|which|how many|can you see|do you see|is there|are there|is|are)\s+(.+)$/.exec(words);
-  if(!start)return false;
-  const tail=start[1].split(' ');
-  // Restrict the object and location vocabulary too. A command after a visual prefix
-  // must not inherit the permission to transmit a frame.
-  const noun=/^(?:scenes?|views?|images?|pictures?|photos?|frames?|cameras?|workspaces?|tables?|tabletops?|surfaces?|desks?|floor|ground|walls?|shel(?:f|ves)|robots?|rovers?|arms?|tools?|grippers?|jaws?|hands?|wheels?|objects?|items?|obstacles?|obstructions?|blocks?|cubes?|box(?:es)?|balls?|cups?|mugs?|cans?|bottles?|plates?|bowls?|containers?|bins?|toys?|books?|cables?|wires?|buttons?|lights?|signs?|text|labels?|words?|letters?|numbers?|colou?rs?|shapes?|people|person|things?|markers?|targets?|background|foreground|surroundings|center|centre|edge)$/;
-  const modifier=/^(?:a|an|the|this|that|these|those|my|your|any|all|both|other|there|is|are|visible|shown|current|clear|empty|obstructed|on|in|of|at|by|under|above|below|behind|next|to|near|around|beside|between|from|inside|outside|through|front|top|right|left|bottom|wrist|red|orange|yellow|green|blue|purple|pink|black|white|gray|grey|brown|silver|small|large|big|round|square|tall|short|dark|bright)$/;
-  return tail.some(word=>noun.test(word))&&tail.every(word=>noun.test(word)||modifier.test(word));
+  // Reject separators and lookalikes before trimming. Only these six complete
+  // sentence shapes may share an image without the explicit question button.
+  if(!text||text.length>220||text!==text.normalize('NFKC')||/[^a-zA-Z ?.!'’-]/.test(text))return false;
+  const sentence=text.trim().toLowerCase().replace(/ +/g,' ').replace('’',"'")
+    .replace(/^(?:please|can you|could you) /,'').replace(/[?.!]$/,'');
+  if(caps?.tools?.some(t=>t.name&&(' '+sentence+' ').includes(' '+t.name.toLowerCase().replaceAll('_',' ')+' ')))return false;
+  return [
+    /^what(?: (?:is|are|was|were)| ?'s) (?:visible )?(?:on|in|at|around|near|under|above|behind|in front of) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground|counter|shelf|tray|bin|mat|pad)(?: (?:right now|here|there|today))?$/,
+    /^what (?:do you see|can you see|is visible|are we looking at)(?: (?:here|there|now|right now|(?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground)))?$/,
+    /^(?:describe|summarize|list|identify|count) the (?:visible )?(?:scene|table|tabletop|desk|bench|workspace|frame|view|image|camera view|objects|items|blocks|cups|things)(?: (?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view))?(?: (?:right now|here|there|please))?$/,
+    /^(?:is|are) there (?:a |an |any |the )?(?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large|empty|full) )?(?:block|blocks|cube|cubes|cup|cups|mug|mugs|bottle|bottles|bowl|bowls|box|boxes|tool|tools|arm|arms|gripper|grippers|object|objects|item|items|cable|cables|person|people|hand|hands) (?:on|in|at|near|by|under) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground)(?: (?:right now|here|there))?$/,
+    /^where (?:is|are) the (?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large) )?(?:block|blocks|cube|cubes|cup|cups|mug|mugs|bottle|bottles|bowl|bowls|box|boxes|tool|tools|arm|arms|gripper|grippers|object|objects|item|items)(?: (?:on|in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground))?$/,
+    /^how many (?:(?:red|blue|green|yellow|orange|white|black|purple|pink|gray|grey|brown|small|large) )?(?:blocks|cubes|cups|mugs|bottles|bowls|boxes|tools|arms|grippers|objects|items) (?:are|do you see)(?: (?:on|in|visible on|visible in) the (?:table|tabletop|desk|bench|workspace|scene|frame|view|floor|ground))?$/
+  ].some(template=>template.test(sentence));
 }
 function holdDraft(text){
   return !!text.trim()&&!visualQuestion(text);
 }
-function cameraState(id=$('camera').value){
+function cameraState(id=$('camera').value,now=performance.now()){
   const c=caps?.cameras?.find(item=>item.id===id);
   const primary=id===$('camera').value;
   const last=primary?lastFrame:thumbnails.get(id)?.last;
-  const elapsed=last?(performance.now()-last+(primary?frameAge:0))/1000:null;
-  const reported=Number.isFinite(c?.age_s)?c.age_s:null;
+  const elapsed=last?(now-last+(primary?frameAge:0))/1000:null;
+  const stationAge=Number.isFinite(c?.age_s)?c.age_s:null;
   const stationStale=caps?.readiness_reason==='camera_stale:'+id||
-    !!(retry?.cameraIssue&&retry.named===id&&poseTime<=retry.failedAt);
-  const stale=stationStale||c?.state==='failed'||reported!=null&&!freshAge(reported)||!freshAge(elapsed);
-  return {stationStale,stale,stationAge:reported==null?'unavailable':ageLabel(reported),
-    age:elapsed==null?'unavailable':ageLabel(Math.max(elapsed,reported??0))};
+    !!(retry?.cameraIssue&&!retry.held&&retry.named===id&&poseTime<=retry.failedAt);
+  const failed=c?.state==='failed';
+  const current=freshAge(elapsed)&&(stationAge==null||freshAge(stationAge));
+  const recovering=primary&&freshFramesNeeded>0&&current;
+  const stale=stationStale||failed||!current||recovering;
+  return {id,now,elapsed,stationAge,stationStale,failed,recovering,stale,age:Math.max(elapsed??0,stationAge??0)};
 }
 function staleCamera(){return cameraState().stale}
 function feedbackLabel(reason){
@@ -3233,8 +3324,8 @@ function feedbackLabel(reason){
     moving:'Robot is moving',camera_stale:'Camera feedback is stale',camera_age_missing:'Camera timestamp unavailable',
     clearance_unavailable:'Clearance not reported',readiness_false:'Station not ready'})[reason];
 }
-function feedbackReason(){
-  return feedbackLabel(caps?.readiness_reason)||(staleCamera()?titleCase($('camera').value)+' camera feedback is stale':'Waiting for robot feedback');
+function feedbackReason(camera=cameraState()){
+  return feedbackLabel(caps?.readiness_reason)||(camera.stale?titleCase($('camera').value)+' camera feedback is stale':'Waiting for robot feedback');
 }
 function retryMessage(job){
   return job.cameraIssue?'Will send when '+titleCase(job.named)+' is fresh':'Will send when feedback returns';
@@ -3252,9 +3343,16 @@ function retryValid(job){
     job.edit===editNumber&&job.instruction===$('instruction').value;
 }
 $('retryAsk').onclick=()=>{
-  if(!retry)return;
+  const clicked=retry;
+  if(!clicked)return;
+  const armed=!!clicked.until,sendNow=clicked.recovered;
+  controls();
+  if(clicked!==retry||$('retryAsk').disabled)return;
+  // A Cancel click at the exact expiry boundary must never turn into Send now.
+  if(armed){cancelRetry();controls();return}
   if(retry.expired&&retryValid(retry)){
-    if(retry.recovered&&!busy&&!waitingForFeedback()&&!$('send').disabled&&cameraReady(retry)){
+    if(sendNow!==retry.recovered)return;
+    if(retry.recovered&&!busy&&!waitingForFeedback()&&!$('send').disabled){
       const job=retry;cancelRetry();return ask(job.instruction,job.mode,true);
     }
     armRetry(retry);controls();return;
@@ -3266,40 +3364,70 @@ $('retryAsk').onclick=()=>{
   }
   armRetry(retry);controls();
 };
+// This is the only renderer for readiness retries. Use the same snapshot as
+// the camera and station labels, including on the exact frame of expiry.
+function refreshRetry(camera){
+  const job=retry;
+  if(!job||job.revision)return;
+  clearTimeout(retryTimer);
+  if(!retryValid(job)){cancelRetry();return}
+  const now=camera.now;
+  const subject=job.named===camera.id?camera:cameraState(job.named,now);
+  const allowed=job.mode!=='describe'||caps.describe_allowed!==false&&caps.scene_allowed!==false;
+  const recovered=allowed&&!document.hidden&&!busy&&!pending&&caps.ok&&caps.ready!==false&&
+    poseTime>job.failedAt&&now-poseTime<=2000&&cameraReady(job,camera,subject);
+  job.recovered=recovered;
+  if(job.until&&now>=job.until){
+    job.until=0;job.expired=job.expiredByTime=true;
+    $('retryStatus').classList.remove('armed');
+    $('retryAsk').removeAttribute('aria-label');$('retryAsk').classList.add('primary');
+    show('cameraHelp',true);write('cameraHelp','Open Diagnostics');
+  }
+  const name=titleCase(job.named);
+  const title=recovered?(job.cameraIssue?name+' camera is live again':'Robot feedback restored'):
+    job.expiredByTime?'Stopped waiting for '+(job.cameraIssue?name:'robot feedback'):job.title;
+  if($('activityTitle').textContent!==title){write('activityTitle',title);$('activityTitle').title=title}
+  const detail=(job.cameraIssue&&drops>1?name+' camera dropped '+drops+' times. ':'')+heldDetail(job,subject);
+  if($('answer').textContent!==detail)write('answer',detail);
+  if(!job.until){
+    const checking=!camera.stale&&!recovered;
+    const next=recovered?'Ready to send':checking?'Waiting for station feedback':
+      job.expiredByTime?'Still not live after 30 s':'Waiting for a fresh frame';
+    if($('retryStatus').textContent!==next)write('retryStatus',next);
+    $('retryAsk').disabled=checking;
+    const action=recovered?'Send now':checking?'Waiting…':'Try again';
+    if($('retryAsk').textContent!==action)write('retryAsk',action);
+    return;
+  }
+  const next=recovered?'Checking readiness':retryMessage(job);
+  if($('retryStatus').textContent!==next)write('retryStatus',next);
+  if(!recovered||job.lastCheck&&now-job.lastCheck>250)job.since=0;
+  job.lastCheck=now;
+  if(recovered&&!job.since){
+    job.since=now;
+    // The usual 500 ms camera interval can outlast the frame's remaining
+    // freshness. Allow one early read in this window, only if the same proof
+    // is still current. It must pass the ordinary frame attestation.
+    job.firstStamp=stamp;
+    job.refreshAt=now+Math.max(50,(browserLimit()-camera.elapsed)*500);
+  }
+  const delay=recovered?Math.min(100,500-(now-job.since),job.until-now,job.refreshAt-now):job.until-now;
+  retryTimer=setTimeout(()=>{if(retry===job)retryTick()},Math.max(0,delay));
+}
 function retryTick(){
   const job=retry;
   if(!job||job.revision)return;
-  const now=performance.now();
-  if(!retryValid(job)){cancelRetry();controls();return}
-  const recovered=!(job.mode==='describe'&&(caps.describe_allowed===false||caps.scene_allowed===false))&&!document.hidden&&!busy&&!pending&&caps.ok&&caps.ready!==false&&poseTime>job.failedAt&&now-poseTime<=2000&&cameraReady(job);
-  const timedOut=job.expiredByTime||job.until&&now>=job.until;
-  const title=recovered?(job.cameraIssue?titleCase(job.named)+' camera is live again':'Robot feedback restored'):
-    timedOut?'Stopped waiting for '+(job.cameraIssue?titleCase(job.named):'robot feedback'):job.title;
-  if($('activityTitle').textContent!==title){write('activityTitle',title);$('activityTitle').title=title}
-  const detail=(job.cameraIssue&&drops>1?titleCase(job.named)+' camera dropped '+drops+' times. ':'')+
-    heldDetail(job);
-  if($('answer').textContent!==detail)write('answer',detail);
-  if(!job.until){
-    job.recovered=recovered;
-    const next=recovered?'Ready to send':job.expiredByTime?'Still not live after 30 s':'Waiting for a fresh frame';
-    if($('retryStatus').textContent!==next)write('retryStatus',next);
-    write('retryAsk',recovered?'Send now':'Try again');return;
+  controls();
+  if(job!==retry||!job.until||!job.recovered)return;
+  if(job.lastCheck-job.since<500){
+    if(job.lastCheck>=job.refreshAt){
+      job.refreshAt=Infinity;
+      if(stamp===job.firstStamp)frame();
+    }
+    return;
   }
-  if(now>=job.until){
-    job.until=0;job.expired=true;job.expiredByTime=true;$('retryStatus').classList.remove('armed');
-    $('retryAsk').removeAttribute('aria-label');$('retryAsk').classList.add('primary');
-    write('retryStatus','Still not live after 30 s');write('retryAsk','Try again');
-    show('cameraHelp',true);write('cameraHelp','Open Diagnostics');controls();return;
-  }
-  if(job.lastCheck&&now-job.lastCheck>250)job.since=0;
-  job.lastCheck=now;
-  const next=recovered?'Checking readiness':retryMessage(job);
-  if($('retryStatus').textContent!==next)write('retryStatus',next);
-  if(!recovered){job.since=0;return}
-  job.since||=now;
-  if(now-job.since>=500){cancelRetry();ask(job.instruction,job.mode,true)}
+  cancelRetry();ask(job.instruction,job.mode,true);
 }
-setInterval(retryTick,100);
 function requestFailure(error,gap,request){
   if(critical)return;
   const code=error.error_code||(gap?'readiness_dropped':'');
@@ -3867,26 +3995,35 @@ function comparePaths(results){
   write('overlayKey','');
   if(!paths.flat().length){svg.style.display='none';return}
   svg.style.display='block';
-  const map=projection(paths.flat(),16,16,156,90,.01);
+  // Keep a separate label lane. Two near-coincident targets still need
+  // different labels, while truly identical endpoints share an equality label.
+  const map=projection(paths.flat(),16,16,142,90,.01);
+  const targets=new Map();
+  const mark=(tag,attrs)=>{
+    const el=document.createElementNS(svg.namespaceURI,tag);
+    for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);
+    svg.append(el);return el;
+  };
   paths.forEach((path,i)=>{
     if(!path.length)return;
-    const points=path.map(map),[x,y]=points.at(-1);
-    const line=document.createElementNS(svg.namespaceURI,'polyline');
-    line.setAttribute('points',points.join(' '));line.setAttribute('fill','none');
-    line.setAttribute('stroke',series[i]);line.setAttribute('stroke-width',2);
-    const circle=document.createElementNS(svg.namespaceURI,'circle');
-    circle.setAttribute('cx',x);circle.setAttribute('cy',y);circle.setAttribute('r',4+i*3);
-    circle.setAttribute('stroke',series[i]);circle.setAttribute('fill','none');
-    svg.append(line,circle);
-    const letters=paths.flatMap((other,k)=>other.length&&String(other.at(-1))===String(path.at(-1))?['ABC'[k]]:[]);
-    if(letters.at(-1)==='ABC'[i]){
-      const label=document.createElementNS(svg.namespaceURI,'text');
-      label.setAttribute('x',x+10);label.setAttribute('y',y<32?y+24:y-16);
-      label.setAttribute('text-anchor','start');label.setAttribute('fill',series[i]);
-      label.textContent=letters.join(' = ');svg.append(label);
-      $('overlayKey').append(node('span',label.textContent));
-    }
+    const points=path.map(map),[x,y]=points.at(-1),color=series[i],r=4+i*3;
+    mark('polyline',{points:points.join(' '),fill:'none',stroke:color,'stroke-width':2});
+    mark('circle',{cx:x,cy:y,r,stroke:color,fill:'none'});
+    const key=JSON.stringify(routes[i].at(-1));
+    const letters=targets.get(key)?.letters||[];
+    letters.push('ABC'[i]);targets.set(key,{x,y,r,color,letters});
   });
+  const callouts=[...targets.values()].sort((a,b)=>a.y-b.y);
+  const labelX=Math.max(...callouts.map(t=>t.x))+28;
+  let previous=-10;
+  for(const [index,{x,y,r,color,letters}] of callouts.entries()){
+    const center=Math.min(106-26*(callouts.length-1-index),Math.max(previous+26,y));
+    previous=center;
+    mark('line',{x1:x+r+2,y1:y,x2:labelX-10,y2:center,stroke:color,'stroke-opacity':.55});
+    const label=mark('text',{x:labelX,y:center+4,'text-anchor':'start',fill:color});
+    label.textContent=letters.join(' = ');
+    const key=node('span',label.textContent);key.style.color=color;$('overlayKey').append(key);
+  }
 }
 async function frozenCapture(batch){
   const frame=batch.frame||batch.frames?.before;
@@ -3939,7 +4076,7 @@ function renderComparison(batch,items){
     if(!chips.children.length)chips.textContent='—';
     const details=node('details');details.append(node('summary','Details'),node('p',meta+' · '+items[i].destination));
     if(!valid&&invalidRun(r)&&r.validation_error)details.append(node('p',validationDetail(r.validation_error),'mono'));
-    const use=node('button','Use this','use-result primary');use.hidden=!valid;use.valid=valid;use.disabled=true;
+    const use=node('button','Use this','use-result');use.hidden=!valid;use.valid=valid;use.disabled=true;
     use.onclick=()=>useComparison(batch,r);
     const field=(name,value,cls='')=>{
       const box=node('div','','compare-field');
@@ -3956,12 +4093,16 @@ function renderComparison(batch,items){
   const differences=all?[...keys].filter(k=>new Set(results.map(r=>values(r.action.arguments?.[k]))).size>1):['validity'];
   if(all&&new Set(results.map(r=>r.action.tool)).size>1)differences.unshift('action');
   const describe=k=>{
+    if(/^(mm|cm|m)$/.test(k))return 'distance';
     if(!/^d[xyz]$/.test(k))return /^(degrees?|deg|rad)$/.test(k)?'angle':k.replaceAll('_',' ');
     return k[1].toUpperCase()+' ('+results.map(r=>Number.isFinite(r.action.arguments[k])?+fixed(r.action.arguments[k]*1000,1)+' mm':'—').join(' vs ')+')';
   };
   $('agreement').className=differences.length?'warn':'good';
-  write('agreement',differences.length?'Differs in: '+differences.map(describe).join(', '):'Same action');
+  write('agreement',differences.length?'Differs in: '+[...new Set(differences.map(describe))].join(', '):'Same action');
   controls();
+  if(matchMedia('(max-width:900px)').matches&&$('compareDialog').open){
+    $('compareResults').scrollIntoView({block:'start'});
+  }
 }
 $('compareForm').onsubmit=handle(async()=>{
   controls();
@@ -3981,10 +4122,10 @@ $('compareForm').onsubmit=handle(async()=>{
   $('columns').replaceChildren(...items.map(({spec},i)=>{
     const cell=node('article','','compare-column checking');
     cell.style.setProperty('--series',series[i]);
-    cell.append(node('strong','ABC'[i]+' · '+spec.model),node('span','Waiting for response…','hint'));
+    cell.append(node('strong','ABC'[i]+' · '+modelDisplay(spec.model)),node('span','Waiting for response…','hint'));
     return cell;
   }));
-  $('pager').replaceChildren();$('overlays').replaceChildren();write('captureMeta','Capturing '+titleCase(camera)+'…');
+  $('pager').replaceChildren();$('overlays').replaceChildren();write('overlayKey','');write('captureMeta','Capturing '+titleCase(camera)+'…');
   show('compareResults',true);
   for(const field of $('compareForm').elements)field.disabled=true;
   controls();
@@ -4036,6 +4177,7 @@ async function loadEvals(){
   try{result=await api('agent/evals')}catch{/* Older stations expose only History. */}
   if(version!==generation||ticket!==evalEpoch)return;
   evalData=result||null;
+  if($('models').open&&section==='policy')renderCatalog();
   if($('evals').open){
     renderEvals();
     if(!result?.policies?.length){
@@ -4100,12 +4242,27 @@ function relativeTime(raw){
   return seconds<60?'Just now':seconds<3600?Math.floor(seconds/60)+' min ago':seconds<86400?Math.floor(seconds/3600)+' h ago':Math.floor(seconds/86400)+' d ago';
 }
 const baseline=p=>p.name==='Baseline'||p.id==='hold-v1'||p.name==='hold-v1'||p.kind==='baseline'||p.baseline===true;
+function policyComparison(ratio,full=true){
+  if(!Number.isFinite(ratio)||ratio<0)return '';
+  if(ratio===1)return 'Matches baseline';
+  if(!ratio)return 'Zero error';
+  const factor=ratio>1?ratio:1/ratio;
+  const amount=factor>1e6?'Over 1,000,000':factor.toLocaleString('en-US',{maximumSignificantDigits:3});
+  return amount+'× '+(ratio>1?'worse':'better')+(full?' than baseline':'');
+}
 function policyTitle(p){
-  if(baseline(p))return 'Baseline';
+  if(baseline(p)||p.display_name==='Baseline')return 'Baseline';
   const id=p.run_id||p.correction_run_ids?.[0];
-  const run=summaries.find(r=>r.id===id);
+  const run=id&&summaries.find(r=>r.id===id);
   const proposal=p.correction_action||run?.proposal;
-  if(proposal?.tool)return 'Candidate · '+runTitle({proposal});
+  if(proposal?.tool&&!invalidRun(run||{}))return 'Candidate · '+runTitle({proposal,tools:run?.tools});
+  const published=catalog?.entries.find(e=>e.checkpoint?.id===p.id&&e.category==='policy')?.display_name;
+  const names=[p.display_name,published,p.correction_title,p.title,/^Candidate\s*·/i.test(p.name)?p.name:''];
+  for(const name of names){
+    if(typeof name!=='string')continue;
+    const label=name.replace(/^Candidate\s*·\s*/i,'').trim();
+    if(label&&label!=='Candidate'&&!/\b[0-9a-f]{8,}\b|[=_]/i.test(label))return 'Candidate · '+humanReason(label);
+  }
   const raw=p.title||run?.instruction||p.name||'';
   const parsed=/using\s+([\w ]+?)\s+with\s+(\w+)=(-?\d+(?:\.\d+)?)/i.exec(raw);
   if(parsed)return 'Candidate · '+toolLabel(parsed[1])+' '+unitText(parsed[3]+' '+parsed[2]);
@@ -4201,7 +4358,7 @@ function renderEvals(){
     entries.sort((a,b)=>Number(b.status==='active')-Number(a.status==='active')||(a.mse??Infinity)-(b.mse??Infinity));
     for(const p of entries){
       const ratio=p.ratio_vs_baseline??(p.baseline_mse>0&&Number.isFinite(p.mse)?p.mse/p.baseline_mse:null);
-      const change=baseline(p)?'Baseline':ratio===0?'Zero error':!Number.isFinite(ratio)?'—':ratio===1?'Matches baseline':+(ratio>1?ratio:1/ratio).toPrecision(3)+'× '+(ratio>1?'worse':'better');
+      const change=baseline(p)?'Baseline':policyComparison(ratio,false)||'—';
       const source=node('span',titleCase(p.source),'chip');source.dataset.mode=p.source==='physical'?'review':'sim';
       const frames=node('span',p.frame_count??'—');
       if(p.frame_count!=null&&p.frame_count<30)frames.append(node('small','Too few to trust','warn'));

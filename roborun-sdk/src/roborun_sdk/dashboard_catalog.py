@@ -37,6 +37,9 @@ PRESETS = {
 }
 _VISUAL = {"clip": ("Local CLIP", "openai/clip-vit-base-patch32"),
            "vlm": ("SmolVLM2", "HuggingFaceTB/SmolVLM2-500M-Video-Instruct")}
+_CALIBRATED_VIEW = "front"
+_PRIVATE_LABEL = re.compile(
+    r"\b(?:[0-9a-f]{8,}|api[_ -]?key|token|secret|authorization|password|credentials?)\b|[<>]", re.I)
 _NAMES = {"t701_ht": "T701-HT", "mujoco_arm": "MuJoCo arm", "mujoco_rover": "MuJoCo rover"}
 _SECRET_FIELD = re.compile(r"(?:api[_-]?key|key|token|secret|authorization|password|credential)s?$", re.I)
 _SECRET = re.compile(r"(?i)(?:(?<![a-z0-9])sk-[a-z0-9_-]+|bearer\s+|(?:api[_-]?key|token|secret|authorization)\s*[:=]|"
@@ -264,6 +267,66 @@ def _spec(row):
     return None
 
 
+def _action_title(action, tools):
+    """Match the correction title in History using the saved action and units."""
+    if not isinstance(action, dict):
+        return None
+    tool, args = action.get("tool"), action.get("arguments")
+    if not _identifier(tool) or not isinstance(args, dict):
+        return None
+    # Never copy a free-form string argument into a catalog label.
+    if any(type(v) not in (int, float) or not math.isfinite(v * 1000) for v in args.values()):
+        return None
+    if tool in ("left_move_cartesian", "right_move_cartesian"):
+        moves = [f"{v*1000:+.1f}".removesuffix(".0").replace("-", "−") + " mm " + k[1].upper()
+                 for k, v in args.items() if k in ("dx", "dy", "dz") and v]
+        if moves:
+            return tool.split("_")[0].capitalize() + " tool " + " · ".join(moves)
+    params = {}
+    if isinstance(tools, list):
+        params = next((t.get("parameters") for t in tools if isinstance(t, dict) and t.get("name") == tool), {})
+    parts = []
+    for key, value in args.items():
+        spec = params.get(key) if isinstance(params, dict) else None
+        unit = spec.get("unit") if isinstance(spec, dict) else None
+        if not unit:
+            unit = key if key in ("mm", "cm", "deg", "degrees", "rad") else ""
+            if not unit and "gripper" in tool:
+                unit = "rad"
+        text = str(value).removesuffix(".0")
+        if unit == "rad":
+            parts.append(f"{math.degrees(value):.1f}°".replace("-", "−"))
+        elif unit == "m":
+            parts.append(f"{value*1000:.1f}".removesuffix(".0") + " mm")
+        elif unit in ("deg", "degree", "degrees"):
+            parts.append(text + "°")
+        elif isinstance(unit, str):
+            parts.append(f"{text} {unit}".strip())
+        else:
+            return None
+    name = tool.replace("_", " ").capitalize()
+    separator = " → " if "gripper" in tool else " "
+    return name + separator + ", ".join(parts) if parts else name
+
+
+def _correction_title(run):
+    # The correction inherits the original instruction. Its approved action
+    # describes the operator's edit, even when the requested amounts differ.
+    try:
+        proposal = run.get("correction_action") or run.get("proposal")
+        action = _action_title(proposal, run.get("tools"))
+    except OverflowError:
+        action = None
+    for title in (action, run.get("correction_title"), run.get("correction_label"),
+                  run.get("title"), run.get("label")):
+        if not isinstance(title, str):
+            continue
+        title = " ".join(title.split()).removeprefix("Candidate · ").strip()
+        if (title and len(title) <= 120 and title.isprintable() and _safe(title)
+                and not _PRIVATE_LABEL.search(title) and not _contains_key(title)):
+            return title
+
+
 def _checkpoint_rows(policies):
     seen = set()
     def order(row):
@@ -282,7 +345,7 @@ def _checkpoint_rows(policies):
                           source=p["source"], frames=frames, heldout_mse=p["mse"],
                           baseline_mse=p["baseline_mse"], vs_baseline=p["ratio_vs_baseline"],
                           trust="not_evaluated" if not frames else "too_few_frames" if frames < 30 else "evaluated")
-        name = "Baseline" if identifier == "hold-v1" else "Candidate · " + identifier[:8]
+        name = "Baseline" if identifier == "hold-v1" else "Candidate · " + (p.get("title") or identifier[:8])
         if not _safe(name):
             name = "Candidate"
         row = _row("policy:ckpt:" + identifier, "policy", "dagger", name, "station", kind="checkpoint",
@@ -385,9 +448,9 @@ class Catalog:
         info = self._camera_info(camera)
         return (self.agent.flags["simulated"] is True
                 and (world.profile, world.kind) == ("mujoco_arm", "arm")
-                and camera == "front" and camera in cameras
+                and camera == _CALIBRATED_VIEW and camera in cameras
                 and isinstance(getattr(world, "cameras", None), dict)
-                and world.cameras.get(camera) == "front"
+                and world.cameras.get(camera) == _CALIBRATED_VIEW
                 and getattr(world, "stock_arm_view", False) is True
                 and info.get("simulated", True) is True and info.get("domain", "simulated") == "simulated")
 
@@ -431,7 +494,8 @@ class Catalog:
                 if self.policies is not None and time.monotonic() < self.history_until:
                     return
                 version = self.history_version
-            rows, eligible = catalog_policies(self.agent.root, self.agent.w.profile, self.agent.flags["simulated"])
+            rows, eligible = catalog_policies(self.agent.root, self.agent.w.profile, self.agent.flags["simulated"],
+                                              title_for=_correction_title)
             result = list(_checkpoint_rows(rows)), eligible
             with self.agent.w.lock:
                 if self.history_version == version:
@@ -636,7 +700,7 @@ class Catalog:
                 matches = self._matches_fit(camera, cameras)
                 row.update(requires=dict(consent="per_camera", installed=installed),
                            calibration=dict(calibrated=bool(preset), preset_name=preset, domain="simulated arm",
-                                            applies_to_this_view=bool(matches and preset)))
+                                            view=_CALIBRATED_VIEW, applies_to_this_view=bool(matches and preset)))
                 if not installed:
                     row.update(state="not_installed", actions=[], reason="Local runtime or weights not found.")
                 elif not matches or not preset:
@@ -725,7 +789,14 @@ class Catalog:
         for row in self._checkers(cameras, selected):
             add(row, missing if row["backend"] != "predicate" else None)
         policies, eligible = self.policies
-        entries.extend(policies)
+        # An endpoint or its credentials can change while History is cached.
+        # Check the current bindings before publishing any saved human label.
+        keys = tuple(c["key_env"] for c in self.saved.values() if c["key_env"])
+        for row in policies:
+            label = row["display_name"].removeprefix("Candidate · ")
+            if not row["active"] and _contains_key(label, keys):
+                row = dict(row, display_name="Candidate · " + row["checkpoint"]["id"][:8])
+            add(row)
         for row in _families(eligible):
             add(row, None if world.kind == "arm" and world.tools else "Requires an arm action schema.")
         result = dict(schema=SCHEMA, robot=robot, generated_at=self.generated,

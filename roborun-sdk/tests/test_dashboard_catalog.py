@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
+import hashlib
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -104,6 +105,11 @@ def contract(rows):
             assert r["scope"]["proposals_only"] is True
         if r["category"] == "fast_check":
             assert r["scope"]["review_only"] is True and r["budget_ms"] == 500
+            if r["backend"] == "predicate":
+                assert "calibration" not in r
+            else:
+                assert r["calibration"]["domain"] == "simulated arm"
+                assert r["calibration"]["view"] == "front"
         if r.get("kind") == "family":
             assert r["category"] == "policy"
             assert r["state"] in ("train_from_runs", "connect_endpoint")
@@ -560,7 +566,7 @@ def test_calibration_domain_and_actual_preset(client, profile, kind, simulated, 
     for checker, preset in (("checker:clip", "CLIP_ROBOT_PRESET"), ("checker:vlm", "VLM_CPU_ROBOT_PRESET")):
         row = fit[checker]
         assert row["calibration"] == dict(calibrated=True, preset_name=preset,
-                                          domain="simulated arm", applies_to_this_view=expected)
+                                          domain="simulated arm", view="front", applies_to_this_view=expected)
         assert row["state"] == ("needs_consent" if expected else "unavailable")
         assert row["actions"] == (["use_for_fast_check"] if expected else [])
         assert row["requires"]["consent"] == "per_camera"
@@ -731,6 +737,75 @@ def test_real_discovery_check_selection_and_compare(tmp_path, loopback_peers):
         assert selected["requests"] == 1 and len(client.world.frames) == 2
 
 
+def test_checkpoint_names_follow_linked_corrections(isolated, tmp_path, monkeypatch):
+    # Exercise the same on-disk receipts and HTTP catalog as a station restart.
+    from roborun_sdk.training import RECIPE
+
+    monkeypatch.setenv("OPENAI_API_KEY", "private-test-marker")
+    monkeypatch.setenv("GPU_API_KEY", "config-test-marker")
+    cases = [
+        (dict(proposal=action(mm=9), original=action(mm=12)), "Lift left 9 mm"),
+        (dict(correction_action=action(mm=7), proposal=action(mm=11)), "Lift left 7 mm"),
+        (dict(proposal=action("turn", degrees=45)), "Turn 45°"),
+        (dict(proposal=action("forward", cm=20)), "Forward 20 cm"),
+        (dict(proposal=action("slide", distance=.012),
+              tools=[dict(name="slide", parameters=dict(distance=dict(unit="m")))]), "Slide 12 mm"),
+        (dict(proposal=action("right_move_cartesian", dx=0, dy=-.002, dz=.009)), "Right tool −2 mm Y · +9 mm Z"),
+        (dict(proposal=action("left_gripper", pos=1)), "Left gripper → 57.3°"),
+        (dict(title="  Align   the tray  "), "Align the tray"),
+        (dict(label="Candidate · Place cup"), "Place cup"),
+        (dict(correction_label="Return to mark"), "Return to mark"),
+        (dict(label="private-test-marker"), None),
+        (dict(label="Move config-test-marker"), None),
+        (dict(label="password: hidden value"), None),
+        (dict(title="12345678abcdefab"), None),
+        (dict(title="<b>Untrusted</b>", label="Safe caption"), "Safe caption"),
+        (dict(proposal=action(mm=10**350), correction_title="Alternate caption"), "Alternate caption"),
+        (dict(proposal=dict(tool="lift_left", arguments={"mm": "unverified"})), None),
+        ({}, None),
+    ]
+    expected = {}
+    for i, (fields, title) in enumerate(cases):
+        folder = tmp_path / f"run-{i}"
+        folder.mkdir()
+        flags = dict(simulated=True, physical_accuracy_eligible=False)
+        run = dict(flags, profile="mujoco_arm", id=folder.name, parent_id="source", approval=True,
+                   state="done", instruction="Private original instruction", **fields)
+        weights = json.dumps({"index": i}).encode()
+        digest = hashlib.sha256(weights).hexdigest()
+        (folder/"weights.json").write_bytes(weights)
+        (folder/"run.json").write_text(json.dumps(run))
+        (folder/"export.json").write_text(json.dumps(dict(flags, frames=5, digest="a"*64)))
+        train = dict(flags, recipe=RECIPE, parent="hold-v1", dataset_digest="a"*64, digest=digest)
+        (folder/"train.json").write_text(json.dumps(train))
+        expected[digest] = "Candidate · " + (title or digest[:8])
+
+    with station(tmp_path) as client:
+        client.call(CAT+"/endpoint", SPEC)
+        payload, headers = client.http(CAT)
+        contract(payload["entries"])
+        rows = [row for row in payload["entries"] if row.get("kind") == "checkpoint"]
+        assert len(rows) == len(cases)
+        assert {row["checkpoint"]["id"]: row["display_name"] for row in rows} == expected
+        assert all(row["execution"] == "none" and not row["active"] for row in rows)
+        assert all(value not in json.dumps(payload) for value in
+                   ("Private original", "private-test-marker", "config-test-marker", "hidden value", "unverified"))
+        client.http(CAT, code=304, **{"If-None-Match": headers["ETag"]})
+        # A corrected label must invalidate the catalog even if the checkpoint is unchanged.
+        (folder/"run.json").write_text(json.dumps(dict(run, title="Second pass")))
+        client.world.review_agent.catalog.history_until = 0
+        updated, changed = client.http(CAT, **{"If-None-Match": headers["ETag"]})
+        assert changed["ETag"] != headers["ETag"]
+        row = next(r for r in updated["entries"] if r["id"] == "policy:ckpt:" + digest)
+        assert row["display_name"] == "Candidate · Second pass"
+        assert row["checkpoint"]["id"] == digest
+        # Redact a newly configured credential even before the next history refresh.
+        monkeypatch.setenv("OTHER_GPU_KEY", "Second pass")
+        client.call(CAT+"/endpoint", dict(SPEC, key_env="OTHER_GPU_KEY"))
+        cached = client.entries()[row["id"]]
+        assert cached["display_name"] == "Candidate · " + digest[:8]
+
+
 @pytest.mark.parametrize("platform", ["arm"], indirect=True)
 def test_real_station_correction_training_and_policy_catalog(platform, loopback_peers):
     api = platform
@@ -758,12 +833,18 @@ def test_real_station_correction_training_and_policy_catalog(platform, loopback_
     assert api("status")["catalog_etag"] != before
     candidate = policies()[0]
     assert candidate["checkpoint"]["id"] == train["digest"]
+    assert candidate["display_name"] == "Candidate · Lift left -8 mm"
     assert candidate["checkpoint"]["heldout_mse"] is None
     assert candidate["checkpoint"]["trust"] == "not_evaluated"
     assert not candidate["active"] and candidate["execution"] == "none"
     evals = api(path+"eval", {})
     base, candidate, *families = policies()
     assert base["id"] == "policy:ckpt:hold-v1" and base["active"]
+    assert base["display_name"] == "Baseline"
+    assert candidate["display_name"] == "Candidate · Lift left -8 mm"
+    assert candidate["id"] == "policy:ckpt:" + train["digest"]
+    assert candidate["checkpoint"]["id"] == train["digest"]
+    assert candidate["checkpoint"]["run_id"] == run["id"]
     assert base["checkpoint"]["trained_at"] is None
     assert candidate["state"] == "not_activated" and candidate["checkpoint"]["source"] == "simulated"
     assert candidate["checkpoint"]["heldout_mse"] == evals["mse"]
@@ -876,6 +957,13 @@ def test_optional_contract_artifact_matches_public_vocabulary_and_live_response(
         Draft202012Validator.check_schema(schema)
         validator = Draft202012Validator(schema, format_checker=FormatChecker())
         validator.validate(payload)
+        calibration = validator.evolve(schema=schema["$defs"]["calibration"])
+        for row in payload["entries"]:
+            if "calibration" in row:
+                meta = row["calibration"]
+                assert calibration.is_valid(meta)
+                assert not calibration.is_valid(dict(meta, view="top"))
+                assert not calibration.is_valid({k: v for k, v in meta.items() if k != "view"})
         for name, values in (("state", STATES), ("category", CATEGORIES),
                              ("runs", {"cloud", "this_computer", "station", "robot"})):
             choices = validator.evolve(schema=schema["$defs"][name])

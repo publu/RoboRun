@@ -76,7 +76,7 @@ def _policies(folder, run, provenance, *, export=None):
                  trained_at=None), candidate]
 
 
-def catalog_policies(root, profile, simulated):
+def catalog_policies(root, profile, simulated, *, title_for=None):
     """Only approved, completed corrections with matching provenance can count."""
     from .training import RECIPE
 
@@ -122,6 +122,10 @@ def catalog_policies(root, profile, simulated):
                         digest.update(chunk)
                 if digest.hexdigest() != linked[-1]["id"]:
                     continue
+            # Only the candidate belongs to this correction. Keep the parent
+            # checkpoint independent and do not copy whole runs into the catalog.
+            if title_for is not None:
+                linked[-1]["title"] = title_for(r)
             policies.extend(linked)
         except (OSError, OverflowError, TypeError, ValueError):
             continue

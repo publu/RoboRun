@@ -160,7 +160,7 @@ class CodexAppServer:
                 pump.start()
                 timer.start()
                 rpc(1, "initialize", clientInfo=dict(name="roborun_dashboard_planner",
-                    title="RoboRun visual planner", version="0.1.15"))
+                    title="RoboRun visual planner", version="0.1.16"))
                 send(dict(method="initialized", params={}))
                 session = rpc(2, "thread/start", model=self.model, modelProvider="openai", cwd=work, approvalPolicy="never",
                               ephemeral=True, sandbox="read-only", baseInstructions=INSTRUCTIONS)

@@ -11,6 +11,15 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.16
+
+- **Changed** the model catalog to show correction names from Evals and identify
+  the front view used for simulated arm calibration.
+- **Fixed** how the dashboard holds a request while feedback is stale.
+  Once the wait expires, sending the request requires a new click.
+- **Fixed** secondary camera previews after a reload. Saved frames keep their
+  original timestamps and cannot authorize a new request.
+
 ## 0.1.15
 
 - **Added** the station model catalog, endpoint checks, local discovery and
