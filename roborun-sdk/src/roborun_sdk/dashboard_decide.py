@@ -7,7 +7,7 @@ import re
 import time
 
 from . import decision_engine as de
-from .dashboard_agent import AgentRequestError
+from .dashboard_agent import AgentRequestError, READINESS_MESSAGES
 
 _QUERIES = {"bool": de.BoolQuery, "choice": de.ChoiceQuery, "score": de.ScoreQuery}
 _VISUAL = {"clip": de.ClipSinglePassBackend, "vlm": de.VlmLogitSinglePassBackend}
@@ -101,6 +101,46 @@ def _parse(body, world):
     return name, de.DecideBatch(queries, camera, jpeg, replay, instruction), route, temperature, floor
 
 
+def _camera_facts(facts, camera, status, gate, world):
+    """Use the selected feed only. A streaming flag is not a timestamp."""
+    cameras = status.get("cameras")
+    if isinstance(cameras, list):
+        cameras = {c["id"]: c for c in cameras if isinstance(c, dict) and isinstance(c.get("id"), str)}
+    if not isinstance(cameras, dict) and isinstance(gate, dict):
+        cameras = gate.get("cameras")
+    if not isinstance(cameras, dict):
+        cameras = getattr(world, "camera_info", {})
+    info = cameras.get(camera) or {}
+    if not isinstance(info, dict):
+        facts["camera_fresh"] = False
+        return
+    # A global veto still applies. Unscoped positive facts on a multi-camera
+    # station cannot establish that the selected feed has a recent frame.
+    age_ms = facts.pop("camera_age_ms", None)
+    if age_ms is not None and (not de._number(age_ms) or not 0 <= age_ms < 500):
+        facts["camera_fresh"] = False
+    if len(world.names) > 1 and status.get("camera") != camera:
+        if facts.get("camera_fresh") is True:
+            del facts["camera_fresh"]
+        age_ms = None
+    if info.get("state") not in (None, "streaming") or info.get("camera_fresh") is False:
+        facts["camera_fresh"] = False
+    age = info.get("age_s")
+    if age is not None:
+        if not de._number(age) or not 0 <= age < .5:
+            facts["camera_fresh"] = False
+            return
+        age_ms = age * 1000
+    else:
+        age_ms = info.get("age_ms", info.get("camera_age_ms", age_ms))
+    if age_ms is not None:
+        if not de._number(age_ms) or not 0 <= age_ms < 500:
+            facts["camera_fresh"] = False
+        else:
+            facts["camera_age_ms"] = age_ms
+            facts.setdefault("camera_fresh", True)
+
+
 def _facts(agent, camera):
     """Never overlay caller evidence on trusted station readiness or geometry."""
     try:
@@ -143,18 +183,12 @@ def _facts(agent, camera):
             facts[side + "_clearance_mm"] = clearance
     if all(k in facts for k in ("left_clearance_mm", "right_clearance_mm")):
         facts["clearance_mm"] = min(facts["left_clearance_mm"], facts["right_clearance_mm"])
+    reason = status.get("readiness_reason")
+    facts.pop("readiness_reason", None)
+    if isinstance(reason, str) and reason in READINESS_MESSAGES:
+        facts["readiness_reason"] = reason
     if camera:
-        cameras = status.get("cameras")
-        info = (cameras if isinstance(cameras, dict) else getattr(world, "camera_info", {})).get(camera, {})
-        age = info.get("age_s")
-        if info.get("state") not in (None, "streaming"):
-            facts["camera_fresh"] = False
-        if age is not None:
-            if not de._number(age) or not 0 <= age < .5:
-                facts["stale"] = True
-            else:
-                facts["camera_age_ms"] = age * 1000
-                facts.setdefault("camera_fresh", True)
+        _camera_facts(facts, camera, status, gate, world)
     return facts
 
 
@@ -195,6 +229,7 @@ def decide(agent, body, session):
     with world.lock:
         if not session or session != agent.session:
             raise AgentRequestError("session_expired")
+        agent.expire_reviews()
         cancel = agent.cancel
     name, batch, route, temperature, floor = _parse(body, world)
     replay = "telemetry" in body or "jpeg_base64" in body
@@ -219,8 +254,17 @@ def decide(agent, body, session):
                 return None, "session_changed"
             facts = _facts(agent, batch.camera)
             reason = de._gate(replace(batch, telemetry=facts), False, routing=bool(route))
-            if reason or cancel.is_set() or session != agent.session:
-                return None, reason or "session_changed"
+            if reason:
+                if name == "predicate":
+                    if facts.get("ready") is not True:
+                        reason = facts.get("readiness_reason", "readiness_false")
+                    elif facts.get("camera_fresh") is False:
+                        reason = "camera_stale"
+                    elif reason in ("telemetry_blocked", "interlocked"):
+                        reason = "blocked"
+                return None, reason
+            if cancel.is_set() or session != agent.session:
+                return None, "session_changed"
             return facts, None
 
     with world.lock:
@@ -284,7 +328,18 @@ def decide(agent, body, session):
             batch, robot=world.kind, tools=_tools(world, route), goal=route["goal"], min_confidence=floor)
         result = dict(candidate=asdict(candidate))
     else:
-        result = dict(results={key: asdict(value) for key, value in engine.decide(batch).items()})
+        rows = {key: asdict(value) for key, value in engine.decide(batch).items()}
+        if name == "predicate":
+            for query in batch.queries:
+                row = rows[query.id]
+                if row["reason"] != "unknown_evidence":
+                    continue
+                question = query.question.strip()
+                if re.match(r"camera_(?:fresh|age_ms)\b", question):
+                    row["reason"] = "camera_age_missing"
+                elif re.match(r"(?:(?:left|right)_)?clearance_mm\b", question):
+                    row["reason"] = "clearance_unavailable"
+        result = dict(results=rows)
     if name != "predicate":
         _, reason = snapshot()
         if reason:

@@ -287,6 +287,17 @@ class Agent:
         self.consent = []
         self.invalidate(failure=failure)
 
+    def expire_reviews(self):
+        """Revoke all image grants on deadline, even without browser polling.
+
+        Called under the station lock. Keep the session and verified model so
+        the operator can explicitly consent again without reconnecting.
+        """
+        now = time.monotonic()
+        if ((self.pending and now >= self.pending[1])
+                or (self.comparison and now >= self.comparison["deadline"])):
+            self.reset(failure=AgentRequestError("proposal_expired"))
+
     def invalidate(self, state="expired", *, failure=None):
         if hasattr(self, "cancel"):
             if not self.cancel.is_set():
@@ -371,6 +382,7 @@ class Agent:
             self.reset(failure=AgentRequestError("readiness_dropped", "controller_unavailable"))
             self.session = None
             raise
+        self.expire_reviews()  # The status read itself may have crossed the deadline.
         connected = s.get("review_connected", s["ok"])
         if not connected:
             self.reset(failure=AgentRequestError("readiness_dropped", s.get("readiness_reason")))
@@ -381,6 +393,7 @@ class Agent:
         return s
 
     def check_request(self, camera, mode, cancel=None):
+        self.expire_reviews()
         if cancel is not None:
             cancel.check()
         if camera not in self.consent:
@@ -391,27 +404,37 @@ class Agent:
             raise AgentRequestError("readiness_dropped", "controller_unavailable") from None
         if not ready_for_request(status, mode):
             raise AgentRequestError("readiness_dropped", status.get("readiness_reason"))
+        if camera not in self.consent:
+            raise AgentRequestError("consent_missing")
         if cancel is not None:
             cancel.check()
 
     def read(self, path):
         w = self.w
+        if path.startswith("/v1/runs"):
+            with w.lock:
+                self.expire_reviews()
         if path in ("/v1/status", "/v1/capabilities"):
             with w.lock:
                 s = self.station_status()
                 if self.comparing_revision and self.comparing_revision != self.revision():
                     self.invalidate(failure=AgentRequestError("revision_changed"))
-                if self.comparison:
-                    if time.monotonic() >= self.comparison["deadline"]:
-                        self.comparison = None
-                    elif self.comparison["pose_revision"] != self.revision():
-                        self.comparison["stale"] = True
-                if self.pending:
-                    if time.monotonic() >= self.pending[1]:
-                        self.invalidate(failure=AgentRequestError("proposal_expired"))
-                    elif self.pending[0]["revision"] != self.revision():
-                        self.invalidate(failure=AgentRequestError("revision_changed"))
+                if self.comparison and self.comparison["pose_revision"] != self.revision():
+                    self.comparison["stale"] = True
+                if self.pending and self.pending[0]["revision"] != self.revision():
+                    self.invalidate(failure=AgentRequestError("revision_changed"))
                 connected = s.get("review_connected", s["ok"])
+                cards = []
+                samples = s.get("cameras")
+                for i, name in enumerate(w.names):
+                    info = getattr(w, "camera_info", {}).get(
+                        name, dict(label=name, role="primary" if i == 0 else "alternate")
+                    )
+                    card = dict(info, id=name)
+                    sample = samples.get(name) if isinstance(samples, dict) else None
+                    if isinstance(sample, dict):
+                        card.update({k: sample[k] for k in ("state", "age_s") if k in sample})
+                    cards.append(card)
                 return dict(
                     s,
                     connected=connected,
@@ -419,18 +442,7 @@ class Agent:
                     profile=w.profile,
                     tools=schema(w),
                     compatible_models=compatible_models(w) if connected else [],
-                    cameras=[
-                        dict(
-                            getattr(w, "camera_info", {}).get(
-                                n,
-                                dict(
-                                    label=n, role="primary" if i == 0 else "alternate"
-                                ),
-                            ),
-                            id=n,
-                        )
-                        for i, n in enumerate(w.names)
-                    ],
+                    cameras=cards,
                     sensors=w.sensors,
                     preview_supported=callable(getattr(w, "preview", None)),
                     stop=w.get("/v1/stop/status"),
@@ -451,8 +463,9 @@ class Agent:
             return leaderboard(self.root, w.profile)
         if path.startswith("/v1/agent/frames/"):
             with w.lock:
+                self.expire_reviews()
                 batch = self.comparison
-                if not batch or path != batch["frame_url"] or time.monotonic() >= batch["deadline"]:
+                if not batch or path != batch["frame_url"]:
                     raise AgentRequestError("proposal_expired")
                 return batch["jpeg"], batch["stamp"]
         if path == "/v1/agent/model":
@@ -568,6 +581,7 @@ class Agent:
                 return dict(session=self.session)
             if not session or session != self.session:
                 raise AgentRequestError("session_expired")
+            self.expire_reviews()
             if op == "disconnect":
                 self.reset()
                 self.session = None
@@ -908,15 +922,13 @@ class Agent:
 
     def decide(self, op, b):
         w = self.w
-        r, expiry = self.pending or (None, 0)
+        r = self.pending[0] if self.pending else None
 
         def require_current():
             self.cancel.check()
-            if not r or time.monotonic() >= expiry:
-                error = AgentRequestError("proposal_expired")
-                if self.pending:
-                    self.invalidate(failure=error)
-                raise error
+            self.expire_reviews()
+            if not r or not self.pending:
+                raise AgentRequestError("proposal_expired")
 
         require_current()
         if r.get("mode") == "describe" or b != {k: r[k] for k in ("proposal_id", "revision")}:

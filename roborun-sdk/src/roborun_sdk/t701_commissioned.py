@@ -330,7 +330,9 @@ class Operator(Station):
                     or _reasons(self.motion_gate, *plan_scope(plan)) or agent.revision() != run["revision"]
                     or agent.cancel.is_set() or time.monotonic() >= deadline or not bound(plan, run, time.time())
                     or time.monotonic_ns()-run["frames"]["before"]["stamp"] > 27_000_000_000):
-                agent.invalidate("blocked")
+                agent.expire_reviews()
+                if agent.pending:
+                    agent.invalidate("blocked")
                 raise ValueError
             agent.pending = None
             run.update(state="executing", approval=True, decision="approve", samples=[])

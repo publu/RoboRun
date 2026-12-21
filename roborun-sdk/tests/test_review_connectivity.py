@@ -186,3 +186,17 @@ def test_revision_binds_encoder_and_geometry_but_not_camera_age(review):
     status["manipulator"] = {"right": {"last_error": "joint out of limits"}}
     agent.read("/v1/status")
     assert agent.revision() != initial
+
+
+def test_readiness_reason_tracks_camera_arm_and_controller_independently(review):
+    agent, sample = review
+    sample.update(monitor_ready=False, arms={"left": dict(ok=True), "right": dict(ok=True)})
+    sample["cameras"]["top"].update(state="streaming", age_s=.502)
+    assert agent.read("/v1/status")["readiness_reason"] == "camera_stale:top"
+    sample["cameras"]["top"].update(state="stale")
+    assert agent.read("/v1/status")["readiness_reason"] == "camera_stale:top"
+    sample["cameras"]["top"].update(state="streaming", age_s=.09)
+    del sample["arms"]["left"]
+    assert agent.read("/v1/status")["readiness_reason"] == "arm_unready:left"
+    sample.update(controller=False, feedback_age_s=.14)
+    assert agent.read("/v1/status")["readiness_reason"] == "feedback_stale"

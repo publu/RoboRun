@@ -73,8 +73,13 @@ def readiness_reason(status):
             return "feedback_stale"
         return "controller_unavailable"
     if not status.get("monitor_ready"):
+        arms = status.get("arms") or {}
+        # Prefer an explicit sensor veto over an absent peer report.
         for side in ("left", "right"):
-            if (status.get("arms", {}).get(side) or {}).get("ok") is False:
+            if isinstance(arms.get(side), dict) and arms[side].get("ok") is False:
+                return "arm_unready:" + side
+        for side in ("left", "right"):
+            if not isinstance(arms.get(side), dict):
                 return "arm_unready:" + side
         # Only top and front qualify. Native monitor accepts an unspecified
         # age on a streaming camera. Do not infer staleness from missing data.
@@ -82,7 +87,9 @@ def readiness_reason(status):
         stale = []
         for name in ("top", "front"):
             camera = cameras.get(name) or {}
-            if camera.get("state") == "streaming":
+            if camera.get("state") == "stale":
+                stale.append(name)
+            elif camera.get("state") == "streaming":
                 age = camera.get("age_s")
                 if type(age) in (float, int) and not 0 <= age < WORKSPACE_MAX_AGE_S:
                     stale.append(name)

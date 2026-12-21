@@ -292,3 +292,59 @@ def test_logprob_http_uses_only_verified_endpoint(platform):
             assert not api.world.latest and not api.world.pending
         finally:
             http.shutdown()
+
+
+FRESH = dict(type="bool", id="fresh", question="camera_fresh")
+CLEAR = dict(type="bool", id="clear", question="clearance_mm >= 15")
+
+
+def test_predicate_measured_age_per_sim_camera(platform):
+    api = platform
+    req = dict(camera="top", queries=[READY, FRESH, CLEAR])
+    result = api("agent/decide", req)["results"]
+    assert result["fresh"]["reason"] == "camera_age_missing"
+    assert result["clear"]["reason"] == "clearance_unavailable"
+    assert "top" not in api.world.last_capture_ns
+    headers, _ = api("cameras/top.jpg")
+    stamp = int(headers["X-RoboRun-Capture-Monotonic-Ns"])
+    status = api("status")
+    top = next(c for c in status["cameras"] if c["id"] == "top")
+    assert 0 <= top["age_s"] <= (time.monotonic_ns()-stamp)/1e9
+    result = api("agent/decide", req)["results"]
+    assert result["fresh"]["value"] is True and not result["fresh"]["abstain"]
+    assert stamp == api.world.last_capture_ns["top"]
+    api.world.last_capture_ns["top"] -= 500_000_000
+    api("cameras/front.jpg")
+    stale = api("agent/decide", req)["results"]["fresh"]
+    assert stale["reason"] == "camera_stale" and stale["escalate_to"] == "system2"
+    assert api("agent/decide", dict(req, camera="front"))["results"]["fresh"]["value"] is True
+
+
+@pytest.mark.parametrize("state,reason", [
+    (dict(ready=False), "readiness_false"),
+    (dict(ready=False, readiness_reason="camera_stale:top"), "camera_stale:top"),
+    (dict(ready=False, readiness_reason="private"), "readiness_false"),
+    (dict(motion_gate=dict(global_interlocks=["private"])), "blocked"),
+    (dict(cameras=[dict(id="top", state="streaming", age_s=.5)]), "camera_stale"),
+    (dict(cameras=None, motion_gate=dict(cameras={"top": dict(state="failed")})), "camera_stale"),
+])
+def test_predicate_veto_reason(station, state, reason):
+    station.world.status.update(state)
+    results = station.request(dict(camera="top", queries=[READY, FRESH, CLEAR]))[0]["results"]
+    assert all(r["abstain"] and r["reason"] == reason and r["escalate_to"] == "system2"
+               for r in results.values())
+    assert not station.world.frames
+
+
+def test_predicate_does_not_borrow_other_camera_age(station):
+    station.world.status.update(camera="top", camera_age_ms=5, camera_fresh=True)
+    req = dict(camera="right", queries=[FRESH])
+    result = station.request(req)[0]["results"]["fresh"]
+    assert result["abstain"] and result["reason"] == "camera_age_missing"
+    station.world.status["cameras"]["right"] = dict(state="streaming", age_ms=200)
+    req["queries"].append(dict(type="bool", id="age", question="camera_age_ms == 200"))
+    results = station.request(req)[0]["results"]
+    assert results["fresh"]["value"] and results["age"]["value"]
+    station.world.status["cameras"]["right"]["age_ms"] = True
+    assert station.request(req)[0]["results"]["fresh"]["reason"] == "camera_stale"
+    assert not station.world.frames

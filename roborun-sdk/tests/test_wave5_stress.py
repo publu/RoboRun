@@ -415,3 +415,67 @@ def test_revoke_camera_during_inference(platform):
             consent(api, new)
             assert ask.result()["error_code"] == "consent_missing"
             assert api.world.review_agent.consent == [new] and not api.world.review_agent.pending
+
+
+@pytest.mark.parametrize("first", ["ask", "status", "capabilities", "approve", "reject", "runs", "decide"])
+def test_expired_proposal_revokes_sharing_without_browser(platform, monkeypatch, first):
+    api = platform
+    api.configure(1)
+    api.camera = "top"
+    clock = SimpleNamespace(now=time.monotonic(), time=time.time, monotonic=lambda: clock.now)
+    monkeypatch.setattr(agent_module, "time", clock)
+    proposal = api.ask(action(mm=10))
+    assert len(api.peer.frames) == 1
+    session = api.headers["X-RoboRun-Session"]
+    clock.now += 27.12
+    if first in ("approve", "reject"):
+        assert api("agent/"+first, decision(proposal), 400)["error_code"] == "proposal_expired"
+    elif first == "decide":
+        api("agent/decide", dict(camera="top", queries=[dict(type="bool", id="ready", question="ready")]))
+    elif first != "ask":
+        api(first)
+    body = dict(camera="top", mode="describe", instruction="Describe the work surface.")
+    before = dict(api.world.last_capture_ns)
+    assert api("agent/ask", body, 400)["error_code"] == "consent_missing"
+    assert api.world.last_capture_ns == before and len(api.peer.frames) == 1
+    agent = api.world.review_agent
+    assert agent.session == session and not agent.pending and not agent.consent
+    assert not agent.decision_endpoint and not agent.batch_consent
+    assert api("runs/"+proposal["id"])["error_code"] == "proposal_expired"
+    consent(api)
+    assert api("agent/ask", body)["state"] == "answered"
+    assert len(api.peer.frames) == 2 and api.world.latest is None
+
+
+def test_expired_selected_comparison_revokes_batch(platform, monkeypatch):
+    from test_dashboard_platform import selection
+    api = platform
+    api.configure()
+    api.consent()
+    selected = api("agent/select", selection(api.compare()))
+    agent = api.world.review_agent
+    assert agent.batch_consent and agent.consent
+    deadline = agent.pending[1]
+    monkeypatch.setattr(agent_module, "time", SimpleNamespace(monotonic=lambda: deadline))
+    assert api("agent/reject", decision(selected), 400)["error_code"] == "proposal_expired"
+    assert not agent.batch_consent and not agent.consent and len(api.peer.frames) == 2
+
+
+def test_consent_expires_during_status_read(platform, monkeypatch):
+    api = platform
+    api.configure(1)
+    api.ask(action())
+    agent = api.world.review_agent
+    deadline = agent.pending[1]
+    clock = SimpleNamespace(now=deadline-.01, monotonic=lambda: clock.now)
+    monkeypatch.setattr(agent_module, "time", clock)
+    get = api.world.get
+
+    def delayed(path):
+        clock.now = deadline
+        return get(path)
+
+    monkeypatch.setattr(api.world, "get", delayed)
+    body = dict(camera=api.camera, instruction="Describe", mode="describe")
+    assert api("agent/ask", body, 400)["error_code"] == "consent_missing"
+    assert not agent.consent and not agent.pending and len(api.peer.frames) == 1

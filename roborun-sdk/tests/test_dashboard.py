@@ -265,9 +265,13 @@ def test_read_only_transport_warning():
     if not shutil.which("node"):
         pytest.skip("requires Node")
     js = Path(__file__).parents[1] / "src/roborun_sdk/viewer/dashboard/dashboard.js"
-    program = js.read_text().split("function hardwareStatus(")[1].split("function disconnect(")[0]
-    subprocess.run(["node", "-e", "function hardwareStatus(" + program + """
+    source = js.read_text()
+    helpers = "\n".join(line for line in source.splitlines()
+                        if line.startswith(("const titleCase=", "const profileName=")))
+    program = source[source.index("function hardwareStatus("):source.index("function disconnect(")]
+    subprocess.run(["node", "-e", helpers + "\n" + program + """
 const assert=require('node:assert/strict');
+assert.equal(profileName('lab_slide'), 'Lab slide');
 let output;
 const write=()=>{};
 const $=()=>({replaceChildren:row=>output=row});

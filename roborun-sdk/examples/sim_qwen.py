@@ -2,14 +2,13 @@
 
 import base64
 import io
+from importlib import import_module
 import json
 import argparse
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-import torch
 from PIL import Image
-from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
 
 MODEL = "Qwen/Qwen3-VL-2B-Instruct"
 
@@ -29,8 +28,8 @@ class Chat(BaseHTTPRequestHandler):
         else:
             self.reply(404, error="Unknown route")
 
-    @torch.inference_mode()
     def do_POST(self):
+        processor, model = self.server.processor, self.server.model
         try:
             if (self.headers.get_all("Host") != ["127.0.0.1:18080"]
                     or self.headers.get_all("Origin") or self.headers.get_all("Transfer-Encoding")
@@ -109,14 +108,24 @@ class Chat(BaseHTTPRequestHandler):
         )
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("weights", help="Local Qwen3-VL snapshot directory")
     weights = parser.parse_args().weights
+    torch = import_module("torch")
+    transformers = import_module("transformers")
     torch.set_num_threads(12)
-    processor = AutoProcessor.from_pretrained(weights, local_files_only=True)
-    model = Qwen3VLForConditionalGeneration.from_pretrained(
+    processor = transformers.AutoProcessor.from_pretrained(weights, local_files_only=True)
+    model = transformers.Qwen3VLForConditionalGeneration.from_pretrained(
         weights, local_files_only=True, dtype=torch.bfloat16
     ).eval()
     print("Local inference", MODEL, model.device, flush=True)
-    HTTPServer(("127.0.0.1", 18080), Chat).serve_forever()
+    with HTTPServer(("127.0.0.1", 18080), Chat) as server:
+        server.processor, server.model = processor, model
+        # HTTPServer runs handlers on this same thread.
+        with torch.inference_mode():
+            server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

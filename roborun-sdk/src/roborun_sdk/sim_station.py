@@ -156,6 +156,7 @@ class World:
         self.names = [m.cam(i).name for i in range(m.ncam)]
         self.cameras = cameras or {n: n for n in self.names}
         self.names = list(self.cameras)
+        self.last_capture_ns = {}
         self.record_camera = self.names[0]
         self.frame(self.names[0])
 
@@ -170,6 +171,11 @@ class World:
             rgb = renderer.render()
         out = io.BytesIO()
         Image.fromarray(rgb).save(out, "JPEG", quality=92, comment=b"simulated=true physical_accuracy_eligible=false")
+        # Render on demand. Track completed images per camera, never the
+        # browser poll time, a physics sample or a different camera's frame.
+        if renderer is self.renderer:
+            with self.lock:
+                self.last_capture_ns[name] = max(stamp, self.last_capture_ns.get(name, 0))
         return out.getvalue(), stamp
 
     def sample(self):
@@ -284,7 +290,9 @@ class World:
                     moving=self.running(),
                     ready=not self.running(),
                     stop_epoch=self.epoch,
-                    cameras={n: dict(state="streaming") for n in self.names},
+                    cameras={n: dict(state="streaming", age_s=(
+                        (time.monotonic_ns() - self.last_capture_ns[n]) / 1e9
+                        if n in self.last_capture_ns else None)) for n in self.names},
                     latest=self.latest,
                     telemetry=row,
                     base=row.get("base"),
