@@ -1,8 +1,8 @@
 """Render a synthetic Cartesian rig. Run with the render extra installed."""
 
+import argparse
 import json
 from pathlib import Path
-from roborun_sdk.vector2video import synthesize
 
 
 def fixture():
@@ -38,6 +38,9 @@ def fixture():
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    from roborun_sdk.vector2video import synthesize
+
     plan, model, obs = fixture()
     synthesize(
         plan, model=model, observation=obs, views=["top", "front", "right"]

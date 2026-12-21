@@ -2,6 +2,8 @@
 import base64
 from http.client import HTTPConnection, HTTPException
 import io
+import os
+import sys
 import json
 from pathlib import Path
 import socket
@@ -36,8 +38,17 @@ def gate(status, cameras):
     arms = status["arms"]
     diagnostics = diagnose(arms, status.get("manipulator"))
     blockers = []
+    transport = {}
     for side, report in diagnostics.items():
         arm = arms.get(side, {})
+        motors = arm.get("motors") or []
+        transport[side] = dict(can=(arm.get("can") or {}).get("state") or "Unknown",
+                               total=len(motors), expected=8,
+                               fresh=sum(m.get("fresh") is True for m in motors),
+                               fault_zero=sum(m.get("fault") == 0 for m in motors))
+        geometry = report["geometry"]
+        if geometry["state"] != "measured":
+            blockers.append(side + ": " + geometry["detail"])
         if report["last_error"]:
             blockers.append(side + ": " + report["last_error"].removeprefix(side + ": "))
         if (not arm.get("ok") or arm.get("can", {}).get("state") != "OK"
@@ -55,7 +66,7 @@ def gate(status, cameras):
         blockers.append("Controller active")
     blockers.append("Review only. Motion requires commissioned controls and on-site approval.")
     return dict(motion_enabled=False, on_site_approval_required=True, interlocks=blockers,
-                joint_diagnostics=diagnostics, cameras=cameras, recovery=RECOVERY)
+                transport=transport, joint_diagnostics=diagnostics, cameras=cameras, recovery=RECOVERY)
 
 
 class Station:
@@ -78,6 +89,9 @@ class Station:
         self.lock = threading.RLock()
         self.frame_lock = threading.Lock()
         self.socket = str(Path(camera_socket).expanduser())
+        if sys.platform.startswith("linux") and len(os.fsencode(self.socket)) >= 108:
+            raise ValueError("Camera broker socket path exceeds the Linux AF_UNIX limit "
+                             "(107 path bytes plus terminator). Use --camera-socket with a shorter path.")
         self.filters = {}
         self.instance = uuid.uuid4().hex
         self.epoch = 0
@@ -116,8 +130,14 @@ class Station:
         return bool(self.status["moving"])
 
     def sample(self):
-        # Encoder noise must not expire a review. No physical execution is possible.
-        return dict(qpos=[self.status["instance"], self.status["moving"],
+        # Bind both arms, including grippers and the geometry used in the preview.
+        pose = []
+        for side in ("left", "right"):
+            arm = self.status["arms"].get(side, {})
+            pose.append([[m.get("id"), m.get("encoder_rad")] for m in arm.get("motors", [])])
+            pose.append([arm.get(k) for k in ("joints_rad", "gripper_rad", "tool_pos_m",
+                                              "low_z_mm", "table_z_mm")])
+        return dict(qpos=[self.status["instance"], self.status["moving"], pose,
                           self.motion_gate["interlocks"], self.status.get("stop_epoch")])
 
     def get(self, path):
@@ -142,6 +162,10 @@ class Station:
                 for n in self.names}
         self.status = s
         self.motion_gate = gate(s, self.camera_info)
+        for side, report in self.motion_gate["joint_diagnostics"].items():
+            for key in report["geometry"]["invalid_fields"]:
+                if side in s["arms"]:
+                    s["arms"][side][key] = None
         ok = bool(s.get("controller") and s.get("instance") and
                   0 <= s["feedback_age_s"] < .18 and s.get("monitor_ready"))
         return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance,
@@ -173,16 +197,21 @@ class Station:
         delta = step.get("delta_m", [0, 0, 0])
         end = [round(x + d, 6) for x, d in zip(start, delta)]
         inside = all(lo <= x <= hi for x, (lo, hi) in zip(end, WORKSPACE))
-        clearance = arm["low_z_mm"] + delta[2]*1000 - arm["table_z_mm"]
+        geometry = self.motion_gate["joint_diagnostics"][side]["geometry"]
+        clearance = geometry["clearance_mm"]
+        height = geometry["detail"]
+        if clearance is not None:
+            clearance += delta[2] * 1000
+            height = f"table Z {arm['table_z_mm']:.2f} mm · projected model clearance {clearance:.2f} mm"
         summary = (f"BLOCKED · {side} · workspace {'inside' if inside else 'outside'} · "
-                   f"table Z {arm['table_z_mm']:.2f} mm · projected clearance {clearance:.2f} mm. "
+                   f"{height}. "
                    "Constant orientation estimate only. IK, swept path and collisions unverified.")
         if "pos" in step:
             summary += f" Gripper Δ {step['pos']-arm['gripper_rad']:+.4f} rad."
         checks = self.motion_gate["joint_diagnostics"][side]["checks"]
         summary += (" Current joints within command limits." if len(checks) == 7
                     and all(c["command_ok"] for c in checks) else " Joint checks incomplete or blocked.")
-        if clearance < 0:
+        if clearance is not None and clearance < 0:
             summary += " Projected below table."
         return dict(points=[start, end], unit="m", step=step, workspace_m=WORKSPACE,
                     allowed=False, summary=summary, gate=self.motion_gate)

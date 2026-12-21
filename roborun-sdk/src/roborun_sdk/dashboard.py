@@ -125,7 +125,11 @@ def main(argv=None):
             parser.error("Use a dedicated dashboard port with --t701")
         from roborun_station.simulation import dashboard_handler
         from .t701_station import Station
-        Handler = dashboard_handler(Station(args.camera_socket), args.port, args.runs_dir, Handler)
+        try:
+            station = Station(args.camera_socket)
+        except ValueError as exc:
+            parser.error(str(exc))
+        Handler = dashboard_handler(station, args.port, args.runs_dir, Handler)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         print(f"http://127.0.0.1:{args.port}/", flush=True)
         server.serve_forever()

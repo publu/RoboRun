@@ -5,7 +5,7 @@ const write = (id,value) => $(id).textContent = value;
 const query = new URLSearchParams(location.search);
 const data = ['jpeg','instruction','tools'];
 let base, session, caps, pending, current, lastFrame=0, stamp=0, busy=false, moving=false, modelReady=false, live=false;
-let contact=null, frameAge=0;
+let contact=null, frameAge=0, stopping=false, stopEpoch=0;
 const agentStation=c=>c?.simulated===true||c?.simulated===false&&c.agent_review===true;
 const config=()=>({endpoint:$('endpoint').value, model:$('name').value, protocol:$('protocol').value});
 $('localModel').onclick=()=>{
@@ -127,7 +127,7 @@ $('consent').onchange=handle(async()=>{
   }finally{busy=false;$('consent').checked=sharing;controls()}
 });
 $('camera').onchange=handle(async()=>{
-  clear();write('capture','');lastFrame=stamp=0;shareText();show('image',false);
+  clear();show('correct',false);write('capture','');lastFrame=stamp=0;shareText();show('image',false);
   await post('consent',{cameras:[],data});
 });
 async function frame(){
@@ -161,10 +161,26 @@ async function frame(){
 function feedback(s){
   caps.revision=s.revision; moving=s.moving;
   const gate=s.motion_gate;
+  show('transport',!!gate?.transport);
+  if(gate?.transport){
+    $('motorRows').replaceChildren(...Object.entries(gate.transport).map(([side,m])=>{
+      const row=document.createElement('span');
+      row.textContent=side+' · CAN '+m.can+' · '+m.fresh+'/'+m.total+' fresh · '+m.fault_zero+'/'+m.total+' fault-zero'+(m.total===m.expected?'':' · expected '+m.expected);
+      return row;
+    }));
+  }
   show('gate',!!gate&&!gate.motion_enabled);
   if(gate&&!gate.motion_enabled){
-    write('reasons',gate.interlocks.join(' · '));
-    write('diagnosis',Object.entries(gate.joint_diagnostics).map(([side,r])=>side+' · '+r.detail+'\n'+r.checks.map(j=>'J'+j.joint+' '+j.encoder_rad.toFixed(5)+' rad '+(j.command_ok?'✓':'outside command bounds')).join('   ')).join('\n'));
+    const readings=Object.entries(gate.joint_diagnostics).filter(([,r])=>r.geometry);
+    const labels=readings.map(([side,r])=>side+': '+r.geometry.detail);
+    write('reasons',gate.interlocks.filter(text=>!labels.includes(text)).join(' · '));
+    $('geometry').replaceChildren(...readings.map(([,r],i)=>{
+      const item=document.createElement('div');
+      item.textContent=labels[i];
+      item.classList.toggle('warn',r.geometry.state!=='measured');
+      return item;
+    }));
+    write('diagnosis',Object.entries(gate.joint_diagnostics).map(([side,r])=>side+' · '+(r.geometry?r.geometry.detail+' · ':'')+r.detail+'\n'+r.checks.map(j=>'J'+j.joint+' '+j.encoder_rad.toFixed(5)+' rad '+(j.command_ok?'✓':'outside command bounds')).join('   ')).join('\n'));
     $('recovery').replaceChildren(...gate.recovery.map(text=>{const li=document.createElement('li');li.textContent=text;return li}));
   }
   write('motion',moving?'Executing':gate&&!gate.motion_enabled?'Review only':s.stop?.confirmed?'Stopped':'Idle');
@@ -209,7 +225,7 @@ function disconnect(){
   notice('Start the dashboard-compatible station at this address, then retry.');
 }
 async function connect(){
-  if((moving||busy)&&live)throw Error("Stop motion before switching stations.");
+  if((moving||busy||stopping)&&live)throw Error("Stop motion before switching stations.");
   const address=stationOrigin($('url').value);
   if(live&&address!==base&&query.has('station'))history.replaceState(null,'',location.pathname);
   release();generation++;live=false;modelReady=false;session=null;current=null;lastFrame=stamp=0;clear();
@@ -292,7 +308,7 @@ function display(r,propose=false){
     const placeholder=/^(?:explanation[\s.,!]*)*$/i.test(r.answer.trim());
     lines.push(placeholder?'Unverified model text · No substantive explanation provided.':'Unverified model text · '+r.answer);
   }
-  lines.push(r.validation_error);
+  if(r.validation_error)lines.unshift('Proposal invalid · '+r.validation_error);
   if(!describe)lines.push(action(r),r.predicted_effect?'Model prediction · '+r.predicted_effect:'');
   if(describe)lines.push(r.proposal_suppressed||r.proposal?'Read-only scene check · Unsolicited action ignored.':'Read-only scene check · No action available.');
   else if(r.state==='answered'&&!r.proposal)lines.push('No action proposed.');
@@ -303,7 +319,7 @@ function display(r,propose=false){
   write('answer',lines.filter(Boolean).join('\n\n'));
   show('decision',!!pending);show('result',true);
   write('requested',r.parent_id?'Human correction · '+action(r):r.instruction+(!describe&&r.proposal?' · '+action(r):''));
-  write('measured',[r.parent_id?'Correction only':null,r.state,r.outcome,r.feedback,r.state==='failed'?'Check the station and retry.':null].filter(Boolean).join(' · '));
+  write('measured',[r.parent_id?'Correction only':null,r.state,r.state==='aborted'?'No motion requested from this review':r.outcome,r.feedback,r.state==='failed'?'Check the station and retry.':null].filter(Boolean).join(' · '));
   controls();
 }
 async function recent(){
@@ -339,29 +355,42 @@ for(const op of ['approve','reject'])$(op).onclick=handle(async()=>{
   finally{busy=false;controls()}
 });
 $('stop').onclick=handle(async()=>{
+  if(stopping)return;
+  stopping=true;stopEpoch++;
   clear();write('motion','Stopping');
+  let result;
   try{
-    const result=await api('stop',{});
+    result=await api('stop',{});
+    if(!result.local_aborted&&!result.confirmed)throw Error();
+    if(result.confirmed)moving=false;
+    write('motion',result.local_aborted?'Review only':'Stopped');
+    notice(result.local_aborted?result.message:'Stop confirmed. Renew sharing before asking again.');
+    if(result.local_aborted)write('answer',result.message);
+  }catch{
+    write('motion','Stop unconfirmed');
+    notice('STOP UNCONFIRMED. Use the local emergency stop.');
+    return;
+  }finally{stopping=false;controls()}
+  try{
     if(current?.state==='proposed')display(await api('runs/'+current.id));
     await recent();
-    if(result.local_aborted){notice(result.message);write('answer',result.message);return}
-    if(!result.confirmed)throw Error();
-    notice('Stop confirmed. Renew sharing before asking again.');
-  }catch{notice('STOP UNCONFIRMED. Use the local emergency stop.')}
+  }catch{write('progress','Run history unavailable. Reconnect to refresh.')}
 });
 async function poll(){
   controls();
-  if(polling||(!live&&$('monitor').hidden))return;
+  if(stopping||polling||(!live&&$('monitor').hidden))return;
   const version=generation;
+  const epoch=stopEpoch;
   polling=true;
   try{
     const previous=pending;
     const s=await api('status',undefined,3000);
+    if(epoch!==stopEpoch)return;
     if(!live){hardwareStatus(s);return}
     if(!s.connected||s.instance!==caps.instance){disconnect();return}
     feedback(s);
     if(previous===pending&&pending&&(s.revision!==pending.revision||s.pending_proposal_id!==pending.proposal_id)){
-      clear();notice('Proposal expired. Renew sharing and ask again.');
+      clear();notice('Proposal expired or the pose changed. Renew sharing and ask again.');
     }
     if(current?.state==='executing'){
       const r=await api('runs/'+current.id);
@@ -380,7 +409,8 @@ function review(run){
   for(const id of ['correct','player','learning'])show(id,false);
   write('progress','');
   if(!run.frames?.before)return;
-  write('tracking',run.measured?telemetry(run.measured):run.simulated?'Pre-motion record':'Review captures only · No physical motion');
+  const single=run.state==='aborted'&&Object.keys(run.frames).length===1;
+  write('tracking',single?'Review aborted before approval. Only the pre-decision frame was captured, so no replay timeline is available.':run.measured?telemetry(run.measured):run.simulated?'Pre-motion record':'Review captures only · No physical motion');
   $('frames').replaceChildren(...Object.entries(run.frames).map(([name,f])=>{
     const figure=document.createElement('figure'),img=new Image(),caption=document.createElement('figcaption');
     img.crossOrigin='anonymous';img.alt=run.camera+' '+name+' motion';img.src=base+f.url;
@@ -431,6 +461,8 @@ operation('replay',({rows})=>{
 });
 $('take').onclick=()=>{
   $('correct').dataset.revision=caps.revision;
+  const liveCamera=$('camera').value;
+  write('correctionSource','Review correction will capture a new '+current.camera+' frame, matching the saved run. '+(liveCamera!==current.camera?'The live view is '+liveCamera+'. Switch to '+current.camera+' to inspect that view first.':'The live view matches.'));
   $('tool').replaceChildren(...caps.tools.map(t=>new Option(t.label+' · '+t.name,t.name)));
   $('tool').value=current.proposal.tool;
   if(!$('tool').value)$('tool').selectedIndex=0;

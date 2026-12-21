@@ -7,18 +7,18 @@ The local dashboard runs on your computer. Start with simulation. It does not re
 Use a fresh Python 3.12 environment with a working MuJoCo graphics backend (EGL on Linux).
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl' mujoco==3.17.0
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_station-0.1.3-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_sdk-0.1.3-py3-none-any.whl' mujoco==3.17.0
 ```
 
-With the two 0.1.2 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.2' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
+With the two 0.1.3 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.3' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
 
 For offline use, prepare a complete wheelhouse on a connected machine with the same OS, architecture and Python version. Include both release wheels and every transitive dependency. Transfer the resulting directory to the offline computer.
 
 ```sh
 # Connected computer
-python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.2' mujoco==3.17.0
+python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.3' mujoco==3.17.0
 # Offline computer
-python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.2' mujoco==3.17.0
+python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.3' mujoco==3.17.0
 ```
 
 The optional local model needs its own dependencies and weight files.
@@ -58,7 +58,7 @@ Run `python cart.py`. Choose **Connect my robot** and enter `http://127.0.0.1:18
 For a custom station that already runs separately, the dashboard alone needs only the base pair.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_station-0.1.3-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_sdk-0.1.3-py3-none-any.whl
 roborun dashboard
 ```
 
@@ -74,7 +74,7 @@ serve(world, port=18123)
 ```
 
 Aliases retain the original limits. For example, pinch accepts opening_mm from 20 to 100 mm.
-Stock worlds omit preview. A subclass can implement `World.preview(action)` after schema and target validation.
+Stock MuJoCo arms preview tool positions in metres using forward kinematics. Rovers preview left and right wheel targets in rad/s. A subclass can override `World.preview(action)` after schema and target validation.
 For `{"tool":"pinch","arguments":{"opening_mm":40}}`, forecast on a copy of the state without changing the world.
 Return a JSON object such as `{"points":[[100],[70],[40]],"unit":"mm jaw opening","simulated":true,"physical_accuracy_eligible":false}`.
 Each inner array holds one ordered sample with consistent coordinate order and units. Convert metres to mm for this display. A forecast is neither execution nor approval.
@@ -84,7 +84,7 @@ Each inner array holds one ordered sample with consistent coordinate order and u
 For local CPU inference, use a separate Python 3.12 environment. Download the Qwen snapshot once with the Hugging Face CLI. The server reads local files only. CPU inference was tested with Transformers 5.5.4 in the build walkthrough and 5.24.1 in independent verification. The command below selects the latter. The tested CPU pair was torch 2.16.0+cpu and torchvision 0.29.2+cpu. The SDK wheel bundles the example Python modules under `roborun_sdk._docs.examples`, so the module command runs without a checkout.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_station-0.1.3-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_sdk-0.1.3-py3-none-any.whl
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install torchvision --index-url https://download.pytorch.org/whl/cpu
 python -m pip install 'transformers==5.24.1' pillow huggingface_hub
@@ -101,7 +101,7 @@ Install the matching release wheels with the SDK cameras extra. On the station h
 
 The review adapter reads local telemetry on port 8120 using GET only. It obtains verified acquisition time and RGB together from the local broker and applies the SDK face filter before JPEG encoding. Face detection can miss people. Review the camera and model destination before sharing. A new session or camera change requires new consent. Scene questions cannot create executable proposals.
 
-The adapter maps side-specific absolute gripper angles (0–2.1 rad) or XYZ tool deltas (±0.5 m per axis) to native steps. The preview estimates clearance at fixed orientation. It cannot certify reachability or collision clearance. Approval is refused even when telemetry is healthy. On-site commissioning and a separate execution-capable station are required. STOP cancels pending local work and consent. Use the physical emergency stop for the arm. Before and after images bracket review only. Corrected labels never count as executed demonstrations.
+The adapter maps side-specific absolute gripper angles (0–2.1 rad) or XYZ tool deltas (±0.5 m per axis) to native steps. Review both arms’ model-relative clearances and any missing references. An inactive arm more than 35 mm below its configured table fails the teleoperation entry check. This does not prove contact or indicate a recovery direction. Check encoder registration and the physical table on site. The preview estimates clearance at fixed orientation. A change in either arm’s encoder readings invalidates the proposal. Corrections capture the original run’s camera, identified before review. It cannot certify reachability or collision clearance. Approval is refused even when telemetry is healthy. On-site commissioning and a separate execution-capable station are required. STOP cancels pending local work and consent. Use the physical emergency stop for the arm. Before and after images bracket review only. Corrected labels never count as executed demonstrations.
 
 ## Run, review and improve in simulation
 
@@ -124,7 +124,7 @@ Native `video2vector` projection runs in the hosted private service. The public 
 Given a plan, the SDK runs `vector2video` forward kinematics and preview rendering locally. Try the bundled synthetic example in a fresh environment.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_station-0.1.3-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_sdk-0.1.3-py3-none-any.whl'
 python -m roborun_sdk._docs.examples.vector2video
 ```
 

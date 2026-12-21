@@ -309,3 +309,52 @@ def test_review_consent_is_session_bound(tmp_path):
     agent.route("/v1/agent/disconnect", {}, session)
     with pytest.raises(ValueError):
         agent.route("/v1/agent/approve", {}, session)
+
+
+def test_cartesian_field_errors_and_guidance():
+    from roborun_sdk.t701_station import Station
+    from roborun_sdk.dashboard_agent import schema, tool_guidance, ParameterBoundsError
+    tools = schema(Station)
+    hints = tool_guidance(tools)
+    for tool in tools:
+        assert tool["name"] in hints
+        for key, spec in tool["parameters"].items():
+            assert f"{key} ({spec['type']}, {spec['unit']})" in hints
+    for args, problem in [
+        (dict(dz=.01), "missing required arguments: dx, dy (required: dx, dy, dz)"),
+        (dict(dx=0, dy=0, dz=.01, untrusted=1), "unexpected arguments"),
+        (dict(dx=0, dy=0, dz="untrusted"), "dz: expected number in m"),
+        (dict(dx=True, dy=0, dz=.01), "dx: expected number in m"),
+    ]:
+        with pytest.raises(ParameterBoundsError) as exc:
+            validate(tools, dict(tool="right_move_cartesian", arguments=args))
+        assert problem in str(exc.value)
+        assert "untrusted" not in str(exc.value)
+
+
+def test_review_geometry_and_binding(tmp_path):
+    from roborun_sdk.t701_station import Station, gate
+    from roborun_sdk.dashboard_agent import Agent
+    station = Station(tmp_path / "broker")
+    agent = Agent(station, tmp_path)
+    arms = {s: dict(motors=[dict(id=1, encoder_rad=0)], tool_pos_m=[0, 0, .1])
+            for s in ("left", "right")}
+    arms["left"].update(low_z_mm=-15.44, table_z_mm=26.89)
+    station.status = dict(instance="one", moving=False, arms=arms)
+    station.motion_gate = gate(station.status, {})
+    interlocks = " ".join(station.motion_gate["interlocks"])
+    assert "-42.33" in interlocks and "low_z_mm" in interlocks
+    preview = station.preview(dict(tool="right_move_cartesian", arguments=dict(dx=0, dy=0, dz=.01)))
+    assert not preview["allowed"] and "unknown" in preview["summary"]
+    for side in arms:
+        revision = agent.revision()
+        arms[side]["motors"][0]["encoder_rad"] = .01
+        assert agent.revision() != revision
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux socket path length")
+def test_socket_length():
+    from roborun_sdk.t701_station import Station
+    Station("/" + "a" * 106)
+    with pytest.raises(ValueError, match="AF_UNIX"):
+        Station("/" + "a" * 107)

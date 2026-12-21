@@ -61,12 +61,22 @@ def validate(tools, action):
         raise ValueError
     tool = next((t for t in tools if t["name"] == action["tool"]), None)
     args = action["arguments"]
-    if (
-        not tool
-        or not isinstance(args, dict)
-        or args.keys() != tool["parameters"].keys()
-    ):
-        raise ValueError
+    if not tool:
+        raise ParameterBoundsError("Unknown tool. Choose an advertised action.")
+    fields = tool["parameters"]
+    required = ", ".join(fields) or "none"
+    if not isinstance(args, dict):
+        raise ParameterBoundsError(f"{tool['name']}: expected an arguments object (required: {required})")
+    errors = []
+    missing = [k for k in fields if k not in args]
+    if missing:
+        errors.append("missing required arguments: " + ", ".join(missing))
+    extra = args.keys() - fields.keys()
+    if extra:
+        # Never echo model-controlled key names, even when they look benign.
+        errors.append(f"unexpected arguments: {len(extra)} unadvertised field(s)")
+    if errors:
+        raise ParameterBoundsError(f"{tool['name']}: {', '.join(errors)} (required: {required})")
     for k, v in args.items():
         p = tool["parameters"][k]
         types = {
@@ -75,8 +85,11 @@ def validate(tools, action):
             "boolean": (bool,),
             "string": (str,),
         }
-        if type(v) not in types[p["type"]] or ("enum" in p and v not in p["enum"]):
-            raise ValueError
+        if type(v) not in types[p["type"]]:
+            unit = f" in {p['unit']}" if p.get("unit") else ""
+            raise ParameterBoundsError(f"{tool['name']}.{k}: expected {p['type']}{unit}")
+        if "enum" in p and v not in p["enum"]:
+            raise ParameterBoundsError(f"{tool['name']}.{k}: choose an advertised value")
         if type(v) in (int, float) and not (
             math.isfinite(v) and p["min"] <= v <= p["max"]
         ):
@@ -84,6 +97,19 @@ def validate(tools, action):
             raise ParameterBoundsError(
                 f"{tool['name']}.{k}: {v}{unit} is outside [{p['min']}, {p['max']}]{unit}"
             )
+
+
+def tool_guidance(tools):
+    lines = []
+    for tool in tools:
+        params = tool["parameters"]
+        fields = [f"{k} ({v['type']}, {v.get('unit') or 'unitless'})" for k, v in params.items()]
+        lines.append(tool["name"] + " requires " + (", ".join(fields) or "no fields"))
+    if any(set(t["parameters"]) == {"dx", "dy", "dz"} for t in tools):
+        lines.append("For Cartesian moves include all three numbers dx, dy, dz, even zero axes. "
+                     "For vertical lifts set dx=0 and dy=0 and convert the requested upward "
+                     "distance to positive dz in metres. Preserve orientation.")
+    return ". ".join(lines)
 
 
 def request_mode(body):
@@ -156,6 +182,8 @@ class Agent:
     def invalidate(self, state="expired"):
         if getattr(self, "pending", None):
             old = dict(self.pending[0], state=state)
+            if state == "aborted":
+                old.update(outcome="no motion", feedback="Review aborted before approval.")
             save(self.root / old["id"] / "run.json", old)
         self.pending = None
         self.token = uuid.uuid4().hex
@@ -385,8 +413,10 @@ class Agent:
                 "You are a robot planner. Respond with one JSON object only, no markdown. "
                 "For a motion command select the matching tool and provide this structure: "
                 '{"answer":"explanation","proposal":{"tool":"name from tools","arguments":{"exact parameter name":numeric_value}},"predicted_effect":"expected physical change"}. '
-                "Use the exact parameter names and units in tools. Do not claim execution. "
-                "Only for a question or unsupported command use null for proposal."
+                "Include ALL required arguments, including zeros, using exact field names, types "
+                "and units. No extra keys. Do not claim execution. "
+                + tool_guidance(tools) + ". "
+                + "Only for a question or unsupported command use null for proposal."
             ),
         )
         if mode == "describe":
@@ -405,8 +435,8 @@ class Agent:
             if (
                 token != self.token
                 or not w.get("/v1/status")["ok"]
-                or revision != self.revision()
                 or not w.get("/v1/status")["ready"]
+                or revision != self.revision()
             ):
                 raise ValueError
             self.status = "ready"
@@ -462,7 +492,7 @@ class Agent:
                         state="proposed",
                     )
             except ParameterBoundsError as exc:
-                r.update(validation_error=str(exc), state="invalid")
+                r.update(answer=None, validation_error=str(exc), state="invalid")
             except (ValueError, KeyError, TypeError, OverflowError):
                 if r["parsed"] is None and not raw.lstrip().startswith(
                     ("{", "[", "```")
@@ -516,7 +546,8 @@ class Agent:
             token = self.token
         jpeg, stamp = w.frame(camera)
         with w.lock:
-            if token != self.token or body["revision"] != self.revision():
+            if (token != self.token or not w.get("/v1/status")["ready"]
+                    or body["revision"] != self.revision()):
                 raise ValueError
             run = dict(
                 **self.flags,
@@ -553,8 +584,8 @@ class Agent:
             or time.monotonic() > expiry
             or b != {k: r[k] for k in ("proposal_id", "revision")}
             or not w.get("/v1/status")["ok"]
-            or self.revision() != r["revision"]
             or not w.get("/v1/status")["ready"]
+            or self.revision() != r["revision"]
         ):
             raise ValueError
         self.pending = None

@@ -11,6 +11,10 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.2
 
 The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped frames and keeps evidence after reconnect. T701 review has no motor transport. Use the attached SDK and station wheels together. Older timestamp-based versions sort above 0.1.2, so use exact pins or the current installer.
@@ -196,10 +200,18 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   nothing until the link was set up again by hand. The mode each link last ran in is kept in
   `<Roborun home>/can-links.json`; a link never seen before still comes up classic, as before.
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261121012822 (build 20261121-012822-8f60cdaa99)
 
 - OpenArm 1.0 (Enactic): the `openarm_v1` catalog arm and its model. Damiao arms follow the CAN link's mode, so motors
   set up for CAN FD answer.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261120133512 (build 20261120-133512-7ce45000da)
 
@@ -207,10 +219,18 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   one line.
 - Docs: the `no_depth_camera` error code (tasks need a depth camera; a webcam only shows and records).
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261120113745 (build 20261120-113745-3b1e5d8486)
 
 - `--profile yam` keeps two arms only on a robot that an older SDK set up as two YAMs. Otherwise it is one arm, as the
   docs say.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261120113207 (build 20261120-113207-85e9a1251d)
 
@@ -223,6 +243,10 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
 - Guided setup asks fewer questions. A Stop holds a freely moving jaw where it is measured.
 - Datasets: columns a robot never reports are not written, and refused episodes are counted in `roborun status` and
   `/v1/status`.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261120093759 (build 20261120-093759-ef6d6fb600)
 
@@ -237,17 +261,33 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
 - The robot's LeRobot v2.1 dataset: each task or humanoid move is an episode, stored in `~/roborun/datasets/<robot>/`
   (uninstall keeps it).
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261120085438 (build 20261120-085438-217073e79b)
 
 - The robot's dataset can be synced to the account, listed by episode, downloaded and deleted by its owner.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261120085045 (build 20261120-085045-b944fbc2d7)
 
 - Humanoid room simulation: the body starts 2.6 m from the table, so a first "drive forward 1 meter" completes.
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261120084821 (build 20261120-084821-fb38181ecf)
 
 - Humanoid moves say why the obstacle guard could not see, and how to reach something out of view.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261120082915 (build 20261120-082915-015635251a)
 
@@ -255,18 +295,34 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
 - Setup stops a running Roborun through its station, as `roborun down` does. It keeps a camera you wrote yourself.
 - Both arms set to one CAN or serial adapter is reported as a settings mistake before either arm is opened.
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261120081108 (build 20261120-081108-cc9b4e92d3)
 
 - Humanoids get an obstacle guard: head depth stops a walk before it reaches something.
 - Docs: `object_not_measured` and `task_failed`. A failed task always carries `error_info`.
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261120075628 (build 20261120-075628-27f9806995)
 
 - The humanoid move record says what the body measured it did.
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261120075544 (build 20261120-075544-504cc56d0e)
 
 - Humanoid moves land where they should, and the move record says what they did.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261120070335 (build 20261120-070335-670d7c3d5d)
 
@@ -278,13 +334,25 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   `roborun motor`.
 - The humanoid local API serves the body's 3-D display model (`GET /v1/body/model`).
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261119235416 (build 20261119-235416-9cb49890e1)
 
 - Humanoid local API: `GET /v1/body` reports `arms_offered`.
 
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
+
 ## 0.1.20261119231551 (build 20261119-231551-06dca45424)
 
 - Setup does not stop when no camera is plugged in. It says so in one line and carries on.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261119224249 (build 20261119-224249-5f8e52cbb0)
 
@@ -294,6 +362,10 @@ The dashboard discovers T701-HT review and MuJoCo stations, shows timestamped fr
   this release on. The next release after 0.1.20261121012822 brings `Robot.clip()` back as a stub
   that raises a clear `RobotError` (code `removed`). For what the cameras saw during a task, use
   `Robot.recording(task_id)`.
+
+## 0.1.3
+
+T701 review displays both table references and live transport. Proposals bind both arms’ poses, and validation explains missing arguments. Corrections identify their capture camera. STOP updates status together with its confirmation.
 
 ## 0.1.20261119203708 (build 20261119-203708-36d943d3cd)
 

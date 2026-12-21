@@ -73,3 +73,11 @@ pre,code{overflow-wrap:anywhere}
 #reasons,#sharing{overflow-wrap:anywhere}
 #frames figure:only-child{grid-column:span 2}
 #frames img{max-height:280px;object-fit:contain;background:black}
+
+#transport{padding:12px 20px;font-size:14px}
+#transport>span,.reference{font-size:13px;color:var(--muted)}
+#transport small{margin-right:14px}
+#motorRows,#geometry{display:flex;flex-wrap:wrap;gap:6px 24px;margin:6px 0;font-variant-numeric:tabular-nums}
+#geometry>div{color:#e6e6df}
+#geometry .warn,#correctionSource{font-weight:650;color:#ffbf72}
+#diagnosis{margin-top:10px}

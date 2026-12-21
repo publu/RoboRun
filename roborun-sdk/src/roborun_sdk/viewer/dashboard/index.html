@@ -21,11 +21,11 @@
 <div class="row"><button id="scan">Find stations</button><button id="sim" class="primary">Try in MuJoCo</button><button id="own">Connect my robot</button></div>
 <p class="hint">For physical review, run <code>roborun dashboard --t701</code> on the camera host with the SDK cameras extra. Motor control stays local.</p>
 <div id="setup" hidden><p>Install in a fresh Python 3.12 environment, then run the station and dashboard in separate terminals.</p>
-<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl' mujoco==3.17.0
+<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_station-0.1.3-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_sdk-0.1.3-py3-none-any.whl' mujoco==3.17.0
 roborun sim <span id="kind">arm</span>
 roborun dashboard</pre>
 <label>Simulation <select id="world"><option>arm</option><option>rover</option></select></label></div>
-<p id="custom" hidden>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_station-0.1.2-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.2/roborun_sdk-0.1.2-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
+<p id="custom" hidden>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_station-0.1.3-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.3/roborun_sdk-0.1.3-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
 <p hidden id="network">Allow Local Network Access in your browser’s site settings. Check the station URL and make sure the station is running, then retry.</p>
 <form id="station"><label>Station URL<input type="url" required id="url"></label><button class="primary">Connect</button></form>
 </section>
@@ -36,7 +36,9 @@ roborun dashboard</pre>
 </section>
 <div id="work" hidden>
 <div class="row"><h1 id="profile"></h1><small id="badge"></small><span id="motion"></span></div>
-<section id="gate" hidden><strong>Motion blocked</strong><div id="reasons"></div>
+<section id="transport" hidden><small>Live transport</small><span>Motor feedback alone cannot establish motion readiness.</span><div id="motorRows"></div></section>
+<section id="gate" hidden><strong>Motion blocked</strong><div id="reasons"></div><div id="geometry"></div>
+<div class="reference">Model geometry cannot establish physical contact or a safe recovery direction.</div>
 <details><summary>Encoder checks &amp; on-site recovery</summary><div id="diagnosis"></div><ol id="recovery"></ol></details></section>
 <div class="grid">
 <div>
@@ -65,7 +67,7 @@ roborun dashboard</pre>
 <div id="frames"></div><p id="tracking"></p>
 <div class="row"><button id="replay">Replay</button><button id="take">Teach a correction</button></div>
 <div id="player" hidden><img id="recorded" alt="Recorded camera frame"><label>Replay timeline<input type="range" id="timeline" min="0" value="0"></label><p id="metrics"></p></div>
-<form id="correct" hidden><p>Correct from the current robot pose. Check the live camera before approval.</p>
+<form id="correct" hidden><p id="correctionSource"></p><p>Correct from the current robot pose. Check the live camera before approval.</p>
 <label>Action <select id="tool"></select></label><div id="args"></div><button>Review correction</button></form>
 <div id="learning" hidden><h2>DAgger correction</h2><p id="pair"></p>
 <div class="row"><button id="export">Export LeRobot v2.1</button><button id="train">Train offline policy</button><button id="eval">Evaluate candidate</button></div>

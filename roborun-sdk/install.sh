@@ -1,6 +1,7 @@
 #!/bin/sh
 # Roborun installer:  curl -fsSL https://roborun.app/install.sh | sh
 #
+# For the 0.1.3 release wheel pair see https://github.com/publu/RoboRun/releases/tag/sdk-v0.1.3
 # Installs into ~/.roborun with its own Python, without administrator rights, and puts `roborun` on your PATH. (The simulator
 # needs one system OpenGL package, and USB arms one permission; Roborun prints the exact command when they are missing.)
 # Running it again updates Roborun. To remove it: roborun uninstall
@@ -132,7 +133,7 @@ PY
     say "     roborun up                     your arms and cameras plugged in: a guided setup the first time"
     say "  3. open https://app.roborun.app on this computer, or this robot's own viewer: roborun view"
     say "AI assistant? Have it read: roborun docs agents   ($root/AGENTS.md)"
-    say "Roborun is invite-only: if you don't have a key, email support@roborun.dev"
+    say "Verify your email at https://app.roborun.app/login for hosted access. For local review, run roborun dashboard --t701 on the camera host. This does not control motors."
     fi
     # the same check `roborun up --sim` makes (roborun_sdk.robot.gl_env), so the two never disagree
     if ! "$venv/bin/python" -c 'from roborun_sdk.robot import gl_env; gl_env()' >/dev/null 2>&1; then
