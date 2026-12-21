@@ -256,6 +256,8 @@ class Agent:
         self.model_error = None
         self.status = "unchecked" if self.model else "unconfigured"
         self.session = None
+        self.checked_models = []
+        self.comparison_slots = threading.BoundedSemaphore(3)
         self.task_token = None
         self.reset()
         for path in self.root.glob("*/run.json"):
@@ -272,6 +274,7 @@ class Agent:
                 save(path, r)
 
     def reset(self, *, failure=None):
+        self.batch_consent = None
         self.consent = []
         self.invalidate(failure=failure)
 
@@ -288,6 +291,8 @@ class Agent:
             if state == "aborted":
                 old.update(outcome="no motion", feedback="Review aborted before approval.")
             save(self.root / old["id"] / "run.json", old)
+        self.comparing_revision = None
+        self.comparison = None
         self.pending = None
         self.task_token = None
         self.token = uuid.uuid4().hex
@@ -365,6 +370,13 @@ class Agent:
         if path in ("/v1/status", "/v1/capabilities"):
             with w.lock:
                 s = self.station_status()
+                if self.comparing_revision and self.comparing_revision != self.revision():
+                    self.invalidate(failure=AgentRequestError("revision_changed"))
+                if self.comparison:
+                    if time.monotonic() >= self.comparison["deadline"]:
+                        self.comparison = None
+                    elif self.comparison["pose_revision"] != self.revision():
+                        self.comparison["stale"] = True
                 if self.pending:
                     if time.monotonic() > self.pending[1]:
                         self.invalidate(failure=AgentRequestError("proposal_expired"))
@@ -401,8 +413,17 @@ class Agent:
                     plans=True,
                     body_move=w.kind == "rover",
                 )
+        if path == "/v1/agent/evals":
+            from .dashboard_evals import leaderboard
+            return leaderboard(self.root, w.profile)
+        if path.startswith("/v1/agent/frames/"):
+            with w.lock:
+                batch = self.comparison
+                if not batch or path != batch["frame_url"] or time.monotonic() >= batch["deadline"]:
+                    raise AgentRequestError("proposal_expired")
+                return batch["jpeg"], batch["stamp"]
         if path == "/v1/agent/model":
-            return dict(self.model, **self.identity(), status=self.status,
+            return dict(self.model, **self.identity(), checked_models=list(self.checked_models), status=self.status,
                         transport="stdio" if self.model.get("protocol") == "codex" else "http",
                         diagnostic=self.model_error)
         if path == "/v1/runs":
@@ -480,8 +501,27 @@ class Agent:
         if not path.startswith("/v1/agent/"):
             return w.post(path, b, client)
         op = path[10:]
+        if op in ("ask", "compare"):
+            from .dashboard_evals import record_failure
+            with w.lock:
+                if not session or session != self.session:
+                    raise AgentRequestError("session_expired")
+                specs = [self.model] if op == "ask" else (self.batch_consent or {}).get("models", [])
+            try:
+                return self._request(op, b, session)
+            except AgentRequestError as exc:
+                if exc.payload["error_code"] in ("readiness_dropped", "model_unavailable", "revision_changed"):
+                    for spec in specs:
+                        record_failure(self, spec, b, exc.payload["error_code"])
+                raise
+        return self._request(op, b, session)
+
+    def _request(self, op, b, session):
+        w = self.w
+        path = "/v1/agent/" + op
         with w.lock:
             if op == "session":
+                self.checked_models.clear()
                 self.reset()
                 self.session = uuid.uuid4().hex
                 return dict(session=self.session)
@@ -491,6 +531,9 @@ class Agent:
                 self.reset()
                 self.session = None
                 return dict(disconnected=True)
+            if op == "select":
+                from .dashboard_compare import select
+                return select(self, b)
             if op == "model":
                 if b.get("protocol") == "codex":
                     b = dict(b, endpoint="")
@@ -507,6 +550,9 @@ class Agent:
                 self.reset(failure=AgentRequestError("consent_missing"))
                 if not isinstance(b["cameras"], list):
                     raise ValueError
+                if b["cameras"] and "models" in b:
+                    from .dashboard_compare import grant
+                    return grant(self, b)
                 if b["cameras"]:
                     if (
                         b["data"] != DATA
@@ -534,7 +580,12 @@ class Agent:
                     return w.decision(op, b)
             if op in ("approve", "reject"):
                 return self.decide(op, b)
-            if op == "ask":
+            if op in ("ask", "compare"):
+                if op == "compare":
+                    from .dashboard_compare import authorized, compare
+                    specs = authorized(self, b)
+                elif self.batch_consent:
+                    raise AgentRequestError("consent_missing")
                 mode = request_mode(b)
                 camera = b.get("camera", w.names[0])
                 if (not isinstance(camera, str) or camera not in w.names
@@ -542,15 +593,20 @@ class Agent:
                         or len(b["instruction"]) > 4096 or not b["instruction"].strip()):
                     raise AgentRequestError("invalid_request")
                 self.check_request(camera, mode)
+                if op == "compare":
+                    self.batch_consent["used"] = True
                 self.invalidate()
                 self.task_token = self.token if mode == "task" else None
                 revision = self.revision()
+                if op == "compare":
+                    self.comparing_revision = revision
                 tools = schema(w)
             elif op != "model/check":
                 raise ValueError
             codex = self.model.get("protocol") == "codex"
             token, cancel = self.token, self.cancel
-            endpoint = self.endpoint(self.model, 120 if op == "ask" else (30 if codex else 5))
+            if op != "compare":
+                endpoint = self.endpoint(self.model, 120 if op == "ask" else (30 if codex else 5))
         if op == "model/check":
             error = None
             try:
@@ -566,14 +622,22 @@ class Agent:
                 self.status = "ready" if ready else "unavailable"
                 self.model_error = error
                 self.selected_model = self.model["model"] if ready else None
+                if self.model in self.checked_models:
+                    self.checked_models.remove(self.model)
                 if not ready:
                     self.reset()
+                else:
+                    self.checked_models.append(self.model.copy())
+                    self.checked_models = self.checked_models[-12:]
                 save(self.config, dict(self.model, **self.identity()))
                 return self.read("/v1/agent/model")
         try:
             jpeg, stamp = w.frame(camera)
         except (OSError, RuntimeError, ValueError):
             cancel.check()
+            with w.lock:
+                if self.cancel is cancel:
+                    self.comparing_revision = None
             raise AgentRequestError("camera_unavailable") from None
         with w.lock:
             self.check_request(camera, mode, cancel)
@@ -599,8 +663,17 @@ class Agent:
                 "Describe the visible scene only. Do not suggest or plan motion. "
                 "Return a JSON object with a descriptive answer string and a null proposal."
             )
+        if op == "compare":
+            try:
+                return compare(self, specs, context, mode, revision, jpeg, stamp, cancel)
+            finally:
+                with w.lock:
+                    if self.cancel is cancel:
+                        self.comparing_revision = None
+        started = time.monotonic()
         try:
             raw = endpoint.raw(context, jpeg, cancel=cancel) if codex else endpoint.raw(context, jpeg)
+            latency = time.monotonic() - started
         except InterruptedError:
             cancel.check()
             raise AgentRequestError("request_cancelled") from None
@@ -628,7 +701,7 @@ class Agent:
                 profile=w.profile,
                 camera=camera,
                 instruction=b["instruction"],
-                model=self.model,
+                model=self.model, latency_s=latency,
                 **self.identity(),
                 tools=tools,
                 raw=raw,
@@ -645,45 +718,49 @@ class Agent:
             self.frame(r, "before", jpeg, stamp)
             if not self.flags["simulated"]:
                 r["motion_gate"] = w.motion_gate
-            try:
-                parsed = r["parsed"] = parse(raw, mode=mode)
-                if not isinstance(parsed, dict):
-                    raise ValueError
-                action = proposal_for_run(r, parsed)
-                if action is not None:
-                    validate(tools, action)
-                if not isinstance(parsed.get("answer"), str):
-                    raise ValueError
-                r["answer"] = parsed["answer"]
-                if action is None and mode == "task":
-                    r["predicted_effect"] = parsed.get("predicted_effect")
-                if action is not None:
-                    w.target(action, 1)
-                    if (
-                        not isinstance(parsed["predicted_effect"], str)
-                        or not parsed["predicted_effect"].strip()
-                    ):
-                        raise ValueError
-                    if callable(getattr(w, "preview", None)):
-                        r["preview"] = w.preview(action)
-                    r.update(
-                        proposal=action,
-                        proposal_id=uuid.uuid4().hex,
-                        predicted_effect=parsed["predicted_effect"],
-                        state="proposed",
-                    )
-            except ParameterBoundsError as exc:
-                r.update(answer=None, validation_error=str(exc), state="invalid")
-            except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
-                r.update(
-                    validation_error="Expected a scene answer or one valid action within current limits.",
-                    state="invalid",
-                )
-            omit_invalid(r)
+            self.validate_reply(r, raw)
             if mode == "task" and r["proposal"]:
                 return self.stage(r)
             save(folder / "run.json", r)
             return r
+
+    def validate_reply(self, r, raw):
+        w, mode, tools = self.w, r["mode"], r["tools"]
+        try:
+            parsed = r["parsed"] = parse(raw, mode=mode)
+            if not isinstance(parsed, dict):
+                raise ValueError
+            action = proposal_for_run(r, parsed)
+            if action is not None:
+                validate(tools, action)
+            if not isinstance(parsed.get("answer"), str):
+                raise ValueError
+            r["answer"] = parsed["answer"]
+            if action is None and mode == "task":
+                r["predicted_effect"] = parsed.get("predicted_effect")
+            if action is not None:
+                w.target(action, 1)
+                if (
+                    not isinstance(parsed["predicted_effect"], str)
+                    or not parsed["predicted_effect"].strip()
+                ):
+                    raise ValueError
+                if callable(getattr(w, "preview", None)):
+                    r["preview"] = w.preview(action)
+                r.update(
+                    proposal=action,
+                    proposal_id=uuid.uuid4().hex,
+                    predicted_effect=parsed["predicted_effect"],
+                    state="proposed",
+                )
+        except ParameterBoundsError as exc:
+            r.update(answer=None, validation_error=str(exc), state="invalid")
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+            r.update(
+                validation_error="Expected a scene answer or one valid action within current limits.",
+                state="invalid",
+            )
+        omit_invalid(r)
 
     def frame(self, r, name, data, stamp):
         (self.root / r["id"] / (name + ".jpg")).write_bytes(data)

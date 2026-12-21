@@ -368,3 +368,28 @@ def test_changed_operator_lease_refused_before_connect():
     transport.lease = lambda: "replacement"
     with pytest.raises(PermissionError, match="session changed"):
         transport.call("status", expected_lease="original")
+
+
+def test_comparison_checks_target_arm_and_projected_table(sample, tmp_path):
+    from roborun_sdk.dashboard_compare import _result
+    from roborun_sdk.dashboard_agent import schema
+
+    sample["arms"]["left"]["low_z_mm"] = -42.32
+    w = Station("unused")
+    cards = dict(cameras=[dict(id=k, label=k, optics={"delivered": {}}) for k in w.names])
+    w.read_station = {"status": sample, "cameras": cards}.__getitem__
+    agent = Agent(w, tmp_path)
+    w.get("/v1/status")
+    context = dict(camera="top", instruction="Preview", tools=schema(w))
+    spec = dict(protocol="openai", endpoint="https://example.org", model="test")
+    for side, dx, dz, valid in [("right", 0, .01, True), ("left", 0, .01, False),
+                                ("right", 0, -.04, False), ("right", -.25, 0, False)]:
+        action = dict(tool=side+"_move_cartesian", arguments=dict(dx=dx, dy=0, dz=dz))
+        raw = json.dumps(dict(answer="test words", proposal=action, predicted_effect="vertical"))
+        row, _ = _result(agent, spec, context, "task", agent.revision(), raw, .1)
+        assert row["valid"] is valid
+        if valid:
+            assert row["preview"]["allowed"] is False and row["clearance_mm"] == pytest.approx(43.02)
+        else:
+            assert row["raw_omitted"] and row["error_code"] == "invalid_proposal"
+            assert "test words" not in json.dumps(row)

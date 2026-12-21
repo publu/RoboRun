@@ -5,6 +5,7 @@ import hashlib
 import json
 import random
 import tempfile
+import time
 from .dashboard_agent import FLAGS, save
 from .sim_video import tag_videos
 from .training import RECIPE, ROOT
@@ -210,5 +211,7 @@ def operation(world, op, run, body, **flags):
             if op == "export"
             else policy(folder, op == "train")
         )
+        if op == "train":
+            result["trained_at"] = time.time()
         save(path, result)
         return result

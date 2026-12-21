@@ -121,7 +121,7 @@ const url='http://127.0.0.1:18130';
 assert.equal(connectionMessage(url+'/private',true),
              'Reached '+url+'. Waiting for fresh robot feedback. Choose Retry when the station is ready.');
 assert.equal(connectionMessage(url,false),
-             'Lost contact with '+url+'. Check the station address and connection, then choose Retry.');
+             'Connection lost · '+url+'. Check the station address and connection, then choose Retry.');
 """], check=True)
 
 

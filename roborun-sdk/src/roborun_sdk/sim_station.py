@@ -38,7 +38,7 @@ def rover(args):
     ET.SubElement(root, "option", timestep=".002", integrator="implicitfast")
     world = root.find("worldbody")
     ET.SubElement(world, "light", pos="1 0 3")
-    ET.SubElement(world, "geom", type="plane", size="5 5 .1", rgba=".64 .65 .68 1")
+    ET.SubElement(world, "geom", name="floor", type="plane", size="5 5 .1", rgba=".64 .65 .68 1")
     for name, xy, size, color in [
         ("goal", args.goal, ".15 .15 .15", ".05 .85 .18 1"),
         ("obstacle", args.obstacle, ".12 .12 .22", ".95 .4 .02 1"),
@@ -86,6 +86,7 @@ class World:
         profile=None,
         sensors=None,
         camera_info=None,
+        workspace_bounds_m=None,
     ):
         self.profile = profile or "mujoco_" + args.kind
         self.sensors = (
@@ -123,6 +124,31 @@ class World:
         mj.mj_forward(m, d)
         mj.mj_step(m, d, nstep=500)
         mj.mj_forward(m, d)
+        self.workspace_bounds_m = workspace_bounds_m
+        self.workspace_source = "configured"
+        if not self.arm and workspace_bounds_m is None:
+            # The contact plane extends infinitely. Its configured render
+            # footprint is a display extent only, never a travel limit.
+            floor = m.geom("floor")
+            x, y = floor.pos[:2]
+            a, b = floor.size[:2]
+            self.workspace_bounds_m = dict(base=dict(polygon=[
+                [x-a, y-b], [x+a, y-b], [x+a, y+b], [x-a, y+b],
+            ]))
+            self.workspace_source = "render_footprint"
+        if self.arm and workspace_bounds_m is None:
+            self.workspace_source = "joint_envelope"
+            # Polar slide arm in world coordinates. Bounds enclose its swept
+            # sector, not a claim that every point in the box is reachable.
+            yaw, reach, lift = m.jnt_range[:3]
+            origin = d.body("tower").xpos
+            tcp = d.site("tcp").xpos
+            radii = reach + (np.linalg.norm(tcp[:2] - origin[:2]) - d.qpos[1])
+            self.workspace_bounds_m = dict(left=[
+                (origin[0] + radii[0]*math.cos(max(abs(yaw))), origin[0] + radii[1]),
+                (origin[1] + radii[1]*np.sin(yaw)).tolist(),
+                (tcp[2] - d.qpos[2] + lift).tolist(),
+            ])
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.recorder = self.worker.submit(mj.Renderer, m, 360, 480).result()
         self.camera_worker = ThreadPoolExecutor(max_workers=1)
@@ -237,6 +263,18 @@ class World:
                     },
                 )
             if path in ("/v1/status", "/v1/robot", "/v1/health"):
+                side = "left" if self.arm else "base"
+                row["joints"] = {side: [
+                    dict(name=self.m.joint(i).name, q=float(self.d.qpos[self.m.jnt_qposadr[i]]),
+                         unit="m" if kind == int(mj.mjtJoint.mjJNT_SLIDE) else "rad",
+                         q_min=float(self.m.jnt_range[i, 0]) if self.m.jnt_limited[i] else None,
+                         q_max=float(self.m.jnt_range[i, 1]) if self.m.jnt_limited[i] else None)
+                    for i, kind in enumerate(self.m.jnt_type)
+                    if kind in (int(mj.mjtJoint.mjJNT_SLIDE), int(mj.mjtJoint.mjJNT_HINGE))
+                ]}
+                if self.workspace_bounds_m:
+                    row["workspace_bounds_m"] = self.workspace_bounds_m
+                    row["workspace_source"] = self.workspace_source
                 return dict(
                     ok=True,
                     profile=self.profile,
@@ -268,19 +306,27 @@ class World:
                 target > self.m.jnt_range[:5, 1]
             ):
                 raise ValueError
+            if self.workspace_source == "configured":
+                point = self._target_point(target)
+                axes = self.workspace_bounds_m["left"]
+                if len(axes) != 3 or not all(lo <= x <= hi for (lo, hi), x in zip(axes, point)):
+                    raise ValueError("Outside configured workspace")
             return target
         distance = value / 100 if tool == "forward" else 0
         arc = HALF_TRACK_M * math.radians(value) if tool == "turn" else 0
         return np.array([distance - arc, distance + arc]) / (WHEEL_RADIUS_M * seconds)
 
+    def _target_point(self, target):
+        copy = mj.MjData(self.m)
+        copy.qpos[:] = self.d.qpos
+        copy.qpos[:5] = target
+        mj.mj_forward(self.m, copy)
+        return copy.site("tcp").xpos.copy()
+
     def preview(self, action):
         target = self.target(action, 1)
         if self.arm:
-            copy = mj.MjData(self.m)
-            copy.qpos[:] = self.d.qpos
-            copy.qpos[:5] = target
-            mj.mj_forward(self.m, copy)
-            points = [d.site("tcp").xpos.round(4).tolist() for d in (self.d, copy)]
+            points = [p.round(4).tolist() for p in (self.d.site("tcp").xpos, self._target_point(target))]
             return dict(points=points, unit="m", summary="Tool FK · target within joint bounds")
         return dict(points=[self.d.ctrl.tolist(), target.round(4).tolist()],
                     unit="rad/s", summary="Left and right wheel targets")

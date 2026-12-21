@@ -278,7 +278,12 @@ class Operator(Station):
         reasons = [*_reasons(self.motion_gate, *plan_scope(plan)), *plan["guard_reasons"]]
         if not bound(plan, run, time.time()):
             reasons.append("Station plan blocked, stale or mismatched")
-        if not rollout:
+        if rollout:
+            # Owner contract: t_s == index / 100, starting at index zero.
+            end = (plan.get("expected_terminal_pose") or {}).get("t_s")
+            if type(end) in (int, float) and 0 <= end < 1000 and end == round(end*100)/100:
+                plan.setdefault("sample_count", round(end*100) + 1)
+        else:
             preview = run["preview"]
             step = preview["step"]
             geometry = self.motion_gate["joint_diagnostics"][step["side"]]["geometry"]

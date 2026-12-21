@@ -39,3 +39,35 @@ def test_missing_or_invalid_model_is_optional(tmp_path):
     urdf.parent.mkdir(parents=True)
     urdf.write_text("<invalid")
     assert load_model(tmp_path) is None
+
+
+def test_encoder_limits_and_workspace_use_loaded_chain(tmp_path):
+    from roborun_sdk.t701_links import envelope
+    import json
+    import pytest
+
+    root = tmp_path / "T701-HT_URDF/urdf"
+    root.mkdir(parents=True)
+    params = tmp_path / "T701-HT_robot_param"
+    params.mkdir()
+    joints = []
+    for side, sign in (("left", -1), ("right", 1)):
+        names = []
+        parent = "base_link"
+        for i in range(1, 8):
+            name = f"{side[0]}_joint{i}"
+            child = f"{side[0]}_link{i}"
+            names.append(name)
+            joints.append(f'<joint type="revolute" name="{name}"><parent link="{parent}"/>'
+                          f'<child link="{child}"/><origin xyz="0 0 .01"/><axis xyz="1 0 0"/>'
+                          '<limit lower="-1" upper="2"/></joint>')
+            parent = child
+        (params / f"T701-HT_{side}.yaml").write_text(json.dumps(dict(
+            kinematics=dict(joint_names=names, joint_signs=[sign]*7))))
+    (root / "T701-HT.urdf").write_text("<robot>" + "".join(joints) + "</robot>")
+    model = load_model(tmp_path)
+    assert model["left"].limits[0] == ("l_joint1", -2, 1)
+    assert model["right"].limits[-1] == ("r_joint7", -1, 2)
+    box = envelope(model["left"], [[0, 1], [-1, 1], [-1, 1]])
+    assert box[0] == pytest.approx([0, .17315])
+    assert box[2] == pytest.approx([-.16315, .18315])

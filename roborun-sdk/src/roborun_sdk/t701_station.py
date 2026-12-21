@@ -13,7 +13,7 @@ import time
 import uuid
 
 from .t701_diagnostics import diagnose, RECOVERY
-from .t701_links import landmarks, load_model
+from .t701_links import envelope, landmarks, load_model
 from .dashboard_agent import schema, validate
 
 WORKSPACE = ((-.05, .62), (-.55, .55), (-.05, .85))
@@ -304,6 +304,16 @@ class Station:
                       for side, chain in self.link_model.items()}
             if all(points.values()):
                 telemetry["link_points_m"] = points
+                if all(len(getattr(chain, "limits", ())) == 7 for chain in self.link_model.values()):
+                    telemetry["joints"] = {
+                        side: [dict(name=name, q=q, q_min=lo, q_max=hi, unit="rad")
+                               for q, (name, lo, hi) in zip(telemetry[side]["joints_rad"], chain.limits)]
+                        for side, chain in self.link_model.items()
+                    }
+                    boxes = {side: envelope(chain, WORKSPACE) for side, chain in self.link_model.items()}
+                    if all(lo < hi for box in boxes.values() for lo, hi in box):
+                        telemetry["workspace_bounds_m"] = boxes
+                        telemetry["workspace_source"] = "urdf_and_planner"
         return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance, **review,
                     readiness_reason=readiness_reason(s),
                     moving=s["moving"], motion_gate=self.motion_gate, agent_review=True,
@@ -349,6 +359,7 @@ class Station:
         if clearance is not None and clearance < 0:
             summary += " Projected below table."
         return dict(points=[start, end], unit="m", step=step, workspace_m=WORKSPACE,
+                    clearance_mm=clearance, projection_ok=inside and clearance is not None and clearance >= 0,
                     allowed=False, summary=summary, gate=self.motion_gate)
 
     def run_operation(self, op, run, body, **flags):

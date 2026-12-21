@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <meta name="referrer" content="no-referrer"><title>RoboRun · Workspace</title>
-<link rel="stylesheet" href="/ui/dashboard.css">
-<script defer src="/ui/local-robot.js"></script><script defer src="/ui/dashboard.js"></script>
+<link rel="stylesheet" href="/ui/dashboard.css?v=0.1.11-d0011f08">
+<script defer src="/ui/local-robot.js?v=0.1.11-65dfd4de"></script><script defer src="/ui/dashboard.js?v=0.1.11-7308cbb6"></script>
 </head>
 <body>
 <header class="topbar">
@@ -17,6 +17,9 @@
   <nav class="header-actions" aria-label="Workspace">
     <button class="top-button" id="telemetryOpen" aria-label="Diagnostics" title="Diagnostics" disabled>
       <svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 5 16 3-8h4"/></svg><span>Diagnostics</span><i id="healthDot" class="dot"></i>
+    </button>
+    <button class="top-button" id="evalsOpen" aria-label="Evals" title="Evals" disabled>
+      <svg viewBox="0 0 24 24"><path d="M4 20h16M6 16v-5m6 5V4m6 12V8"/></svg><span>Evals</span>
     </button>
     <button class="top-button" id="historyOpen" aria-label="History" title="History" disabled>
       <svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2"/></svg><span>History</span>
@@ -34,7 +37,7 @@
   <section id="work" hidden>
     <div class="view-label"><i id="feedDot" class="dot"></i><strong id="cameraName"></strong><span id="feed-age"></span></div>
     <div id="tiles" class="wrist-views"></div>
-    <div class="bottom-tools">
+    <div class="bottom-tools tool-row">
       <button id="fit" aria-label="Fill view" class="small-button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></svg><span id="fitLabel">View</span></button>
       <label class="small-button camera-menu"><svg viewBox="0 0 24 24"><path d="M3 6h5l2-3h4l2 3h5v14H3z"/><circle cx="12" cy="13" r="4"/></svg>Camera<select id="camera" aria-label="Camera"></select></label>
       <button class="small-button" id="actionsOpen" aria-expanded="false">Tools <span>⌃</span></button>
@@ -52,12 +55,12 @@
             <marker id="arrow" viewBox="0 0 4 4" refX="4" refY="2" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L4 2 0 4" fill="var(--preview)"/></marker>
             <path id="diamond" d="M0 -5L5 0 0 5 -5 0Z"/>
             <g id="roverGrid"><rect width="288" height="150" rx="10" fill="url(#gridDots)"/><text x="10" y="15">x →</text></g>
-            <g id="roverMark"><path d="M-6 -5H2L7 0 2 5H-6L-1 0Z"/><path d="M7 0H23" stroke="#ffffff80"/></g>
+            <g id="roverMark"><path d="M-6 -5H2L7 0 2 5H-6L-1 0Z"/><path d="M7 0H23" stroke="currentColor"/></g>
           </defs>
           <g id="drawing"></g>
         </svg>
         <div id="noPose" hidden>No live pose</div>
-        <div class="geometry-note">Model geometry · not contact-verified</div>
+        <div class="geometry-note" id="geometryNote">Model geometry · not contact-verified</div>
       </div>
       <div id="lastKnown" hidden></div>
       <div id="readings"></div>
@@ -75,16 +78,19 @@
     <section class="activity glass" id="activity" hidden>
       <button id="retryStop" hidden>Retry Stop</button>
       <div class="row"><strong id="activityTitle"></strong><button class="close" id="activityClose" aria-label="Dismiss activity">×</button></div>
-      <div id="activityBody">
+      <div id="activityBody"><div id="cardScroll">
         <span class="chip" id="unverified" hidden>Unverified model text</span>
         <div id="verdict" hidden><i id="verdictDot" class="dot"></i><strong id="verdictText"></strong></div>
         <div id="guards" hidden></div>
         <div id="answer" aria-live="polite"></div>
         <div id="preview" class="mono"></div><div id="deltas"></div><p id="caveat"></p>
         <div id="binding" hidden><strong id="deadline"></strong><details id="planDetails"><summary>Plan details</summary><div class="mono" id="plan"></div><div id="explanation"></div></details></div>
+        <div id="retryRow" hidden><button id="retryAsk" class="primary"></button><button class="text-button" id="cameraHelp">Camera health</button></div>
+        <div id="provenance"></div>
+        <button id="anotherModel" class="text-button" hidden>Ask another model</button>
+        </div>
         <div id="decision" hidden><label class="share" id="confirmSite" hidden><input id="onSite" type="checkbox">I am on site. I checked the workspace, registration and emergency stop. I will supervise this exact plan.</label><button class="primary" id="approve">Approve</button> <button id="reject">Reject</button></div>
       </div>
-      <div id="provenance"></div>
       <div class="row" id="activityLinks"><button id="quickTake" hidden>Correct</button><button id="quickReplay" hidden>Replay</button><button class="text-button" id="runOpen">Run details ↗</button></div>
     </section>
     <div class="glass" id="shareBar" hidden><label class="share"><input type="checkbox" id="consent" autocomplete="off"><span id="sharing"></span></label>
@@ -99,6 +105,7 @@
       <button type="button" id="scene" aria-pressed="false" title="Ask about scene">Scene</button>
     </div>
     <button class="model-menu" id="model" type="button" aria-expanded="false"><i class="model-orb"></i><span id="modelName">Choose model</span>⌄</button>
+    <button id="compareOpen" type="button" title="Compare checked models" aria-label="Compare models" disabled>Compare</button>
     <div class="send-slot"><button type="button" id="composerStop" class="composer-stop" hidden><i class="stop-square"></i>Stop</button>
     <button class="send-button" id="send" aria-label="Send" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
     </div>
@@ -108,7 +115,7 @@
 <aside class="planner-panel glass" id="config" hidden>
   <div class="row"><small>Robot Model Hub</small><button class="close" id="modelClose" aria-label="Close model settings">×</button></div>
   <div class="model-options">
-<button id="astraModel">GPT-6.3 Astra<span>Codex app-server · OpenAI</span></button>
+<button id="astraModel">GPT-6.3 Astra<span>OpenAI · signed in on this station</span></button>
 <button id="localModel">Qwen3-VL-2B<span>Local · Runs on this computer</span></button>
 <button id="httpModel">Your own endpoint<span>OpenAI- or Anthropic-compatible URL</span></button>
 </div>
@@ -129,19 +136,19 @@
 <div class="dialog-message" role="status" hidden></div>
   <div class="dialog-body">
     <p class="subtitle">Stations are the local programs that drive a robot or a simulation.</p>
-    <div class="row"><h3>On this computer</h3><button id="scan" class="text-button">Find stations ↻</button></div>
+    <div class="row"><h3 class="section-title">On this computer</h3><button id="scan" class="text-button">Find stations ↻</button></div>
     <div id="stations" aria-live="polite"></div>
     <div id="startHint" hidden>Start a local station with <code>roborun sim arm</code></div><details id="offlineList"><summary id="offlineCount">Not running</summary><div id="offlineStations"></div></details>
     <p hidden id="network">Allow Local Network Access in your browser’s site settings. Check the station URL and make sure the station is running, then retry.</p>
 <details id="address"><summary>Other address</summary><form id="station"><label>Station URL<input type="url" required id="url"></label><button class="primary">Connect</button></form></details>
     <div class="setup-tabs"><button id="sim" aria-expanded="false">New here? Try a simulation ›</button><button id="own" aria-expanded="false">Set up my robot ›</button></div>
     <div id="setup" hidden><p>Install in a fresh Python 3.12 environment, then run the station and dashboard in separate terminals.</p>
-<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_station-0.1.10-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_sdk-0.1.10-py3-none-any.whl' mujoco==3.17.0
+<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_station-0.1.11-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_sdk-0.1.11-py3-none-any.whl' mujoco==3.17.0
 roborun sim <span id="kind">arm</span>
 roborun dashboard</pre>
 <label>Simulation <select id="world"><option>arm</option><option>rover</option></select></label></div>
 <div id="custom" hidden><p class="hint">For physical review, run <code>roborun dashboard --t701</code> on the camera host with the SDK cameras extra. Motor control stays local.</p>
-<p>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_station-0.1.10-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_sdk-0.1.10-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
+<p>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_station-0.1.11-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_sdk-0.1.11-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
 </div>
   </div>
 </dialog>
@@ -163,7 +170,7 @@ roborun dashboard</pre>
 <div class="reference">Model geometry cannot establish physical contact or a safe recovery direction.</div>
 </section>
 
-    <section><small>Camera health &amp; frame proof</small><div id="cameraHealth"></div><details><summary>Capture details</summary><div id="capture" class="mono"></div></details></section>
+    <section><small>Camera health &amp; frame proof</small><div id="cameraHealth"></div><p id="calibration" class="hint"></p><p id="readinessDetail" class="mono"></p><details><summary>Capture details</summary><div id="capture" class="mono"></div></details></section>
     <section id="checks"><details><summary>Encoder checks &amp; 5-step on-site recovery</summary><div id="diagnosis"></div><ol id="recovery"></ol></details></section>
     <section><small>Available actions</small><div id="tools"></div><p id="sensors"></p></section>
     </div>
@@ -181,16 +188,16 @@ roborun dashboard</pre>
       <div id="comparisons"></div>
     </details>
     <p id="historyEmpty">Select a run to review its outcome and camera captures.</p>
-    <section id="result" tabindex="-1" aria-label="Run detail" hidden><div class="row"><h2 tabindex="-1">Run detail</h2><small id="scope"></small></div><div class="grid"><div><small>Requested</small><p id="requested"></p></div><div><small>Measured outcome</small><p id="measured"></p></div></div>
-<div id="historyChips"></div><div id="historyAnswer"></div>
-<details id="historyTechnical"><summary>Run details</summary><div id="runSummary" class="mono"></div><p id="tracking" class="mono"></p></details><div id="review" hidden>
+    <section id="result" tabindex="-1" aria-label="Run detail" hidden><div class="row"><h2 tabindex="-1">Run detail</h2><small id="scope"></small></div><div class="grid"><div><small>Requested</small><p id="requested"></p></div><div><small>Measured outcome</small><p id="measured"></p><div id="historyChips"></div></div></div>
+<div id="historyAnswer"></div>
+<details id="historyTechnical"><summary>Run details</summary><div id="datasetId" class="mono"></div><div id="runSummary" class="mono"></div><p id="tracking" class="mono"></p></details><div id="review" hidden>
 <div id="frames"></div>
 <div id="player" hidden><img id="recorded" alt="Recorded camera frame"><label>Replay timeline<input type="range" id="timeline" min="0" value="0"></label><p id="metrics"></p></div>
 <div class="row"><button id="replay">Replay</button><button id="take">Take over &amp; correct</button></div>
 
 <form id="correct" hidden><p id="correctionSource"></p><p>Correct from the current robot pose. Check the live camera before approval.</p>
 <label>Action <select id="tool"></select></label><div id="args"></div><button id="reviewCorrection" type="submit">Review correction</button></form>
-<div id="learning" hidden><h3>DAgger Learning</h3><div id="scores"></div>
+<div id="learning" hidden><h3 class="section-title">DAgger Learning</h3><div id="scores"></div>
 <div id="steps" class="steps"><button id="export"></button><button id="train"></button><button id="eval"></button></div>
 <p id="pair"></p>
 <p id="report"></p></div>
@@ -210,6 +217,43 @@ roborun dashboard</pre>
     <p id="operatorPhase" role="status"></p><div id="operatorReview"></div>
     <p id="taskState"></p>
     <p class="hint">The station confirms Stop. The final result appears in History.</p>
+  </div>
+</dialog>
+<dialog class="wide" id="compareDialog" aria-label="Compare models">
+  <header class="dialog-heading"><div><small>One frame · One pose</small><h2 tabindex="-1">Compare models</h2></div>
+    <button class="stop-button dialog-stop" disabled><span class="stop-square"></span>Stop</button><button class="close" aria-label="Close">×</button>
+  </header>
+  <div class="dialog-message" role="status" hidden></div>
+  <div class="dialog-body">
+    <form id="compareForm">
+      <label>Instruction<textarea id="comparePrompt" rows="2" required></textarea></label>
+      <div id="destinations"></div>
+      <label class="share"><input type="checkbox" required id="compareConsent" autocomplete="off"><span id="compareShare"></span></label>
+      <button class="primary" id="compareStart">Compare on one frame</button>
+    </form>
+    <p id="compareStatus" role="status"></p>
+    <div id="compareResults" hidden>
+      <div id="sharedCapture"><img id="frozenFrame" alt="Station capture" hidden>
+        <svg id="overlays" viewBox="0 0 260 122" role="img" aria-label="Compared tool paths"></svg>
+        <p class="hint" id="captureMeta"></p></div>
+      <div id="columns"></div>
+    </div>
+    <p id="agreement"></p>
+  </div>
+</dialog>
+<dialog class="wide" id="evals" aria-label="Evals">
+  <header class="dialog-heading"><div><small>Station history</small><h2 tabindex="-1">Evals</h2></div>
+    <button class="stop-button dialog-stop" disabled><span class="stop-square"></span>Stop</button><button class="close" aria-label="Close">×</button>
+  </header>
+  <div class="dialog-message" role="status" hidden></div>
+  <div class="dialog-body">
+    <div class="row eval-nav">
+      <div class="segments"><button id="policiesTab" aria-pressed="true">Policies</button><button id="modelsTab" aria-pressed="false">Models</button></div>
+      <div class="segments" id="sources"><button id="simSource">Simulated</button><button id="physicalSource">Physical</button></div>
+      <button id="evalCompare" hidden>Compare on a frame</button>
+    </div>
+    <p id="metric" class="hint"></p><div id="leaderboard"></div>
+    <aside id="policyDrawer" class="glass" hidden><button class="close" id="drawerClose" aria-label="Close policy details">×</button><div id="policyDetail"></div></aside>
   </div>
 </dialog>
 </body></html>

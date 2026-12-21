@@ -7,10 +7,20 @@ import math
 from pathlib import Path
 from xml.etree import ElementTree
 
+TOOL_OFFSET_M = .11315
+
 
 def _vector(values, count):
     return (isinstance(values, list) and len(values) == count
             and all(type(x) in (int, float) and math.isfinite(x) for x in values))
+
+
+class Chain(list):
+    """URDF rotations with corresponding encoder-space joint limits."""
+
+    def __init__(self):
+        super().__init__()
+        self.limits = []
 
 
 def _chain(root, robot, side):
@@ -24,7 +34,7 @@ def _chain(root, robot, side):
         raise ValueError("Unsupported encoder mapping")
 
     parent = "base_link"
-    chain = []
+    chain = Chain()
     for i, (name, sign) in enumerate(zip(names, signs), 1):
         joint, = robot.findall(f"joint[@name='{name}']")
         child = f"{side[0]}_link{i}"
@@ -38,6 +48,11 @@ def _chain(root, robot, side):
             raise ValueError("Unsupported joint geometry")
         k = next(j for j, x in enumerate(axis) if x)
         chain.append((xyz, k, sign * axis[k]))
+        limit = joint.find("limit")
+        if limit is not None:
+            lo, hi = (float(limit.get(key, "nan")) for key in ("lower", "upper"))
+            if math.isfinite(lo) and math.isfinite(hi) and lo < hi:
+                chain.limits.append((name, *sorted((sign*lo, sign*hi))))
         parent = child
     return chain
 
@@ -53,6 +68,13 @@ def load_model(directory):
     except Exception:
         # Optional model and parser failures must never disable review or STOP.
         return None
+
+
+def envelope(chain, workspace):
+    """Conservative reach box clipped to the planner envelope, not an IK test."""
+    origin = chain[0][0]
+    radius = TOOL_OFFSET_M + sum(math.hypot(*xyz) for xyz, _, _ in chain[1:])
+    return [[max(x-radius, lo), min(x+radius, hi)] for x, (lo, hi) in zip(origin, workspace)]
 
 
 def landmarks(chain, arm):
@@ -74,7 +96,7 @@ def landmarks(chain, arm):
         u, v = basis[a], basis[b]
         basis[a] = [c*x + s*y for x, y in zip(u, v)]
         basis[b] = [c*y - s*x for x, y in zip(u, v)]
-    tcp = [x + .11315 * direction for x, direction in zip(point, basis[0])]
+    tcp = [x + TOOL_OFFSET_M * direction for x, direction in zip(point, basis[0])]
     # Native tool coordinates are rounded to five decimal places in metres.
     if not math.dist(tcp, tool) <= 1e-5:
         return None

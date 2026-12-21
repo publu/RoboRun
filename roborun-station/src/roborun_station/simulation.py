@@ -4,8 +4,9 @@ import hashlib
 import json
 import re
 import time
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 from .http import web_refusal
 
 
@@ -42,7 +43,32 @@ def dashboard_handler(world, port, runs_dir, assets=None):
 
     agent = Agent(world, runs_dir)
 
+    thumbnails = {}
+    thumbnail_lock = threading.Lock()
+
     class Handler(BaseHTTPRequestHandler):
+        def throttle_thumbnail(self, path):
+            # RTT is an untrusted hint. Only explicitly marked thumbnails
+            # participate. One bounded slot per known camera on this station.
+            if self.command != "GET" or not path.startswith("/v1/cameras/"):
+                return False
+            match = re.fullmatch(r"/v1/cameras/([^/]+)\.jpg", path)
+            if not match or match[1] not in world.names:
+                return False
+            query = parse_qs(self.path.partition("?")[2], max_num_fields=16)
+            if query.get("pip") != ["1"]:
+                return False
+            raw = query.get("rtt_ms", ["0"])[0]
+            rtt = int(raw) if re.fullmatch("[0-9]{1,6}", raw) else 0
+            self.interval_ms = min(8000, max(250, 6*rtt))
+            with thumbnail_lock:
+                now = time.monotonic()
+                last = thumbnails.get(path)
+                if last is not None and (now-last)*1000 < self.interval_ms:
+                    return True
+                thumbnails[path] = now
+            return False
+
         def setup(self):
             super().setup()
             self.connection.settimeout(5)
@@ -60,11 +86,16 @@ def dashboard_handler(world, port, runs_dir, assets=None):
                 self.send_header("Access-Control-Allow-Private-Network", "true")
                 self.send_header(
                     "Access-Control-Expose-Headers",
-                    "X-RoboRun-Frame-Age-Ms, X-RoboRun-Frame-Redacted, X-RoboRun-Capture-Monotonic-Ns, X-RoboRun-Simulated, X-RoboRun-Frame-SHA256, X-RoboRun-Physical-Accuracy-Eligible",
+                    "X-RoboRun-Pip-Interval-Ms, X-RoboRun-Frame-Age-Ms, X-RoboRun-Frame-Redacted, X-RoboRun-Capture-Monotonic-Ns, X-RoboRun-Simulated, X-RoboRun-Frame-SHA256, X-RoboRun-Physical-Accuracy-Eligible",
                 )
             self.send_header("X-RoboRun-Simulated", str(simulated).lower())
             self.send_header("X-RoboRun-Physical-Accuracy-Eligible", "false")
             self.send_header("Cache-Control", "no-store")
+            if hasattr(self, "interval_ms"):
+                self.send_header("X-RoboRun-Pip-Interval-Ms", str(self.interval_ms))
+            if code == 204:
+                self.end_headers()
+                return
             if isinstance(value, tuple):
                 data, stamp = value
                 self.send_header("X-RoboRun-Frame-Age-Ms", str((time.monotonic_ns()-stamp)/1e6))
@@ -111,6 +142,8 @@ def dashboard_handler(world, port, runs_dir, assets=None):
             if self.command == "OPTIONS":
                 return self.respond(200, {})
             try:
+                if self.throttle_thumbnail(path):
+                    return self.respond(204, None)
                 body = None
                 if self.command == "POST":
                     if origin and (

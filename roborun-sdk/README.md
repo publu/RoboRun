@@ -9,7 +9,7 @@ with what it needs to install, start, drive and stop Roborun for you.
 ## 1. Install
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_station-0.1.10-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.10/roborun_sdk-0.1.10-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_station-0.1.11-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.11/roborun_sdk-0.1.11-py3-none-any.whl'
 ```
 
 Use a fresh Python 3.12 environment. For the local dashboard and MuJoCo without sign-in, follow [dashboard setup](docs/dashboard.md).
@@ -83,7 +83,7 @@ Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Third-party components 
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The hosted Roborun service and the robot runtime that `roborun up`
 downloads are covered by separate terms.
 
-### T701 Agentic API & DAgger
+### T701 API & DAgger
 
 On the station computer, use the installed SDK with the running T701 station.
 Start with `roborun observe` and `roborun tactile`. Check `blockers`, the tool catalog
@@ -199,11 +199,11 @@ ID as `expected_parent`, the target's reviewed `evaluation_digest` and explicit
 appropriate. CLI commands `roborun policy promote ID` and `roborun policy rollback ID`
 require `--expected-parent`, `--evaluation-digest` and `--approve`.
 
-### Try the agentic workflow
+### Try the guided workflow
 
 [Bring your own vision agent](docs/vlm.md) for a wrist camera or forward-facing rover.
 
 Run `python examples/agentic_workflow.py` for an offline simulated miss.
 Add `--station` for read-only discovery or `--station --shadow` to practice
-a recorded correction with explicit consent. The [developer walkthrough](docs/agentic-workflow.md)
-covers supervision, Stop, measured replay, independent dataset reading and policy rollback.
+a recorded correction with explicit consent. The [dashboard guide](docs/dashboard.md)
+covers supervision, Stop and measured replay.
