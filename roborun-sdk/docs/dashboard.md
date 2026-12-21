@@ -7,18 +7,18 @@ The local dashboard runs on your computer. Start with simulation. It does not re
 Use a fresh Python 3.12 environment with a working MuJoCo graphics backend (EGL on Linux).
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_station-0.1.8-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_sdk-0.1.8-py3-none-any.whl' mujoco==3.17.0
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_station-0.1.9-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_sdk-0.1.9-py3-none-any.whl' mujoco==3.17.0
 ```
 
-With the two 0.1.8 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.8' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
+With the two 0.1.9 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.9' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
 
 For offline use, prepare a complete wheelhouse on a connected machine with the same OS, architecture and Python version. Include both release wheels and every transitive dependency. Transfer the resulting directory to the offline computer.
 
 ```sh
 # Connected computer
-python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.8' mujoco==3.17.0
+python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.9' mujoco==3.17.0
 # Offline computer
-python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.8' mujoco==3.17.0
+python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.9' mujoco==3.17.0
 ```
 
 The optional local model needs its own dependencies and weight files.
@@ -58,7 +58,7 @@ Run `python cart.py`. Choose **Connect my robot** and enter `http://127.0.0.1:18
 For a custom station that already runs separately, the dashboard alone needs only the base pair.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_station-0.1.8-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_sdk-0.1.8-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_station-0.1.9-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_sdk-0.1.9-py3-none-any.whl
 roborun dashboard
 ```
 
@@ -107,7 +107,7 @@ Only an explicitly commissioned station can accept hardware approvals with
 For local CPU inference, use a separate Python 3.12 environment. Download the Qwen snapshot once with the Hugging Face CLI. The server reads local files only. CPU inference was tested with Transformers 5.5.4 in the build walkthrough and 5.24.1 in independent verification. The command below selects the latter. The tested CPU pair was torch 2.16.0+cpu and torchvision 0.29.2+cpu. The SDK wheel bundles the example Python modules under `roborun_sdk._docs.examples`, so the module command runs without a checkout.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_station-0.1.8-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_sdk-0.1.8-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_station-0.1.9-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_sdk-0.1.9-py3-none-any.whl
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install torchvision --index-url https://download.pytorch.org/whl/cpu
 python -m pip install 'transformers==5.24.1' pillow huggingface_hub
@@ -117,6 +117,47 @@ python -m roborun_sdk._docs.examples.sim_qwen ./qwen
 ```
 
 Select **Local offline Qwen3-VL-2B** or choose OpenAI compatible and enter `http://127.0.0.1:18080/v1/chat/completions` and `Qwen/Qwen3-VL-2B-Instruct`, then **Save & check**. Other compatible servers must list the model ID at GET /v1/models and accept images at the full chat completions or Anthropic messages URL. Use HTTPS outside loopback. For authentication set ROBORUN_MODEL_ENDPOINT to that exact URL and ROBORUN_MODEL_KEY in the station environment before launch. Keep credentials out of URLs and forms. A hosted model may charge for requests.
+
+## Dashboard data for custom clients
+
+Both `GET /v1/capabilities` and `GET /v1/status` include `compatible_models` on agent stations.
+Each entry has `family`, `protocols`, `default_model`, `cameras`, `actions`, `modes` and
+`proposal_only`. Use the camera and action IDs advertised by this station. For example,
+a station with one camera and a single lift action could advertise this entry.
+
+```json
+{"family":"codex","protocols":["codex"],"default_model":"gpt-6.3-astra","cameras":["top"],"actions":["lift_left"],"modes":["describe","task"],"proposal_only":true}
+```
+
+The other families are `offline` (local Qwen using the `openai` protocol) and `byo`
+(`openai` or `anthropic`, with a null default model). Choose one protocol when configuring
+the model. Discovery performs no provider checks and grants no sharing or execution
+permission. Check the selected model and provider and obtain session consent. A station
+without actions advertises only `describe`. A disconnected station or one with no
+eligible camera returns an empty list. Readiness, interlocks and frame freshness still
+apply to every request.
+
+### Optional arm geometry
+
+When available, `telemetry.link_points_m` maps each arm ID to four finite XYZ triples in
+metres. Render the points in order from the current poll only. Clear them on disconnect,
+missing data or a change of station. Label the drawing **Model geometry · not
+contact-verified**. It is unsuitable for collision checking or authorizing motion.
+
+* The MuJoCo polar arm uses `left` for the yaw-axis intersection with the rail, carriage,
+  hand and TCP in world coordinates. The fourth point equals `telemetry.tool_pos_m`.
+  The rover has no arm points.
+* For T701, set `ROBORUN_T701_SDK_DIR` before starting the dashboard to a trusted local
+  vendor SDK directory containing `T701-HT_URDF/urdf/T701-HT.urdf` and
+  `T701-HT_robot_param/T701-HT_{left,right}.yaml`. Both review and commissioned
+  adapters can use it. The model is read once at adapter startup. No meshes, extra
+  physics library or additional requests are needed.
+* T701 points for `left` and `right` are the shoulder, elbow and wrist (link frames
+  2, 4 and 7), then the station tool point in the same base frame. The fourth point
+  equals `telemetry[side].tool_pos_m`. The map `telemetry.gripper_rad` contains finite
+  gripper readings by side while connected. The nested arm fields remain available. If the local model is absent or unsupported,
+  feedback is stale, or either computed TCP disagrees with the reported point by
+  more than 0.01 mm, use the ordinary tool and joint readouts instead.
 
 ## Physical T701-HT review
 
@@ -187,7 +228,7 @@ Native `video2vector` projection runs in the hosted private service. The public 
 Given a plan, the SDK runs `vector2video` forward kinematics and preview rendering locally. Try the bundled synthetic example in a fresh environment.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_station-0.1.8-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_sdk-0.1.8-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_station-0.1.9-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_sdk-0.1.9-py3-none-any.whl'
 python -m roborun_sdk._docs.examples.vector2video
 ```
 

@@ -202,6 +202,7 @@ class Operator(Station):
         self.active = None
         self.dispatch = threading.Lock()
         self.attended = 0
+        self.finished_task = None
         self.get("/v1/status")
 
     @staticmethod
@@ -341,6 +342,10 @@ class Operator(Station):
             return dict(run)
 
     def attend(self, body):
+        # A visible tab may send one more attendance ping before its next
+        # status poll. Acknowledge completion without extending any lease.
+        if not self.active and self.finished_task and body == {"task_id": self.finished_task}:
+            return dict(attended=False, finished=True)
         if not self.active or body != {"task_id": self.active["task_id"]}:
             raise ValueError
         self.attended = time.monotonic()
@@ -436,6 +441,7 @@ class Operator(Station):
             with self.lock:
                 if run.get("stop"):
                     agent.reset()
+                self.finished_task = task
                 run.update(state=run["task_state"], heartbeat_count=seq)
                 self.active = None
                 self.persist(run)

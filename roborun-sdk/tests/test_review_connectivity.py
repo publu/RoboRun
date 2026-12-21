@@ -123,3 +123,18 @@ assert.equal(connectionMessage(url+'/private',true),
 assert.equal(connectionMessage(url,false),
              'Lost contact with '+url+'. Check the station address and connection, then choose Retry.');
 """], check=True)
+
+
+def test_model_metadata_cannot_change_review_authority(review):
+    agent, sample = review
+    session = agent.session
+    caps = agent.read("/v1/capabilities")
+    assert "link_points_m" not in caps["telemetry"]
+    for model in caps["compatible_models"]:
+        assert model["cameras"] == ["top"]
+        assert model["actions"] == [t["name"] for t in caps["tools"]]
+    assert caps["compatible_models"][0]["default_model"] == "gpt-6.3-astra"
+    assert agent.session == session and agent.consent == ["top"] and not agent.pending
+    assert not caps["motion_gate"]["motion_enabled"]
+    sample["controller"] = False
+    assert agent.read("/v1/status")["compatible_models"] == []

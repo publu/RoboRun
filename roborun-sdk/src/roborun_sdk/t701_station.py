@@ -13,6 +13,7 @@ import time
 import uuid
 
 from .t701_diagnostics import diagnose, RECOVERY
+from .t701_links import landmarks, load_model
 from .dashboard_agent import schema, validate
 
 WORKSPACE = ((-.05, .62), (-.55, .55), (-.05, .85))
@@ -158,6 +159,7 @@ class Station:
         self.instance = uuid.uuid4().hex
         self.epoch = 0
         self.camera_info = {}
+        self.link_model = load_model(os.environ.get("ROBORUN_T701_SDK_DIR"))
 
     def frame(self, name):
         if name not in self.names:
@@ -258,11 +260,24 @@ class Station:
         # Review can use its independently timestamped camera broker while the
         # controller's aggregate workspace-camera monitor is waiting for a frame.
         review = {} if getattr(self, "commissioned", False) else {"review_connected": contact}
+        telemetry = {
+            side: {k: arm.get(k) for k in
+                   ("joints_rad", "gripper_rad", "tool_pos_m", "low_z_mm", "table_z_mm")}
+            for side, arm in s["arms"].items()
+        }
+        if contact:
+            telemetry["gripper_rad"] = {
+                side: value for side, arm in telemetry.items()
+                if type(value := arm.get("gripper_rad")) in (int, float) and math.isfinite(value)
+            }
+        if contact and self.link_model:
+            points = {side: landmarks(chain, s["arms"].get(side) or {})
+                      for side, chain in self.link_model.items()}
+            if all(points.values()):
+                telemetry["link_points_m"] = points
         return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance, **review,
                     moving=s["moving"], motion_gate=self.motion_gate, agent_review=True,
-                    telemetry={side: {k: arm.get(k) for k in
-                              ("joints_rad", "gripper_rad", "tool_pos_m", "low_z_mm", "table_z_mm")}
-                              for side, arm in s["arms"].items()}, **self.flags)
+                    telemetry=telemetry, **self.flags)
 
     def post(self, path, body, client):
         if path != "/v1/stop":

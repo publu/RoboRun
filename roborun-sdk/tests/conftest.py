@@ -10,6 +10,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+
+@pytest.fixture
+def sdk_version():
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib
+    with (Path(__file__).parents[1] / "pyproject.toml").open("rb") as project:
+        return tomllib.load(project)["project"]["version"]
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))

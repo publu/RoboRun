@@ -11,6 +11,11 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.9
+
+- The dashboard shows live arm landmarks when available, per-arm checks, explicit stop confirmation, and replay and correction steps.
+- Station metadata advertises compatible vision planners. Hardware review stays read-only by default.
+
 ## 0.1.8
 
 The dashboard opens on a live camera stage with secondary views, an operator

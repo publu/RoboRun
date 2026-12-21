@@ -71,6 +71,14 @@ def pick(s, rig, last=lambda: None):
     s.send('y')
 
 
+def choose_yam(s):
+    # Several models now have an exact match for this same motor layout.
+    # Choose by the catalog ID on the current menu, never its sort position.
+    number = s.expect(r'(\d+)\. YAM \(I2RT\) \(yam\)  matches: every motor matches')[1]
+    s.answer('Which arm is this', number, 60)
+    return s.answer('Use this arm', 'y')
+
+
 def calibrate_by_hand(s, rig, name='A'):
     s.expect(r'A picture of each step: https://roborun\.app/docs/calibration/\w+\.png', 90)
     s.answer(SAFE, 'y', 30)
@@ -144,8 +152,7 @@ def test_yam_on_virtual_can_all_the_way_to_a_running_robot(rigs):
     rig = rigs(YAM, cameras=dict(camA=120, camB=90))
     s = rig.roborun('up')
     to_arms(s, rig)
-    s.answer('Which arm is this', '1')
-    s.answer('Use this arm', 'y')
+    choose_yam(s)
     assert rig.enables()['A'] == 0 and rig.direct_frames()['A'] == 0        # identifying asked registers only
     s.answer('TOP camera', 'h'); s.answer('Keep the cameras uncovered', '')
     s.expect('Now cover'); rig.cmd('cover camA'); s.send(); s.answer('uncover it', ''); rig.cmd('uncover camA')
@@ -373,8 +380,7 @@ def test_a_wrong_arm_is_caught_by_the_read_only_check(rigs):
     s.expect('does not look like a metal_arm', 60)
     assert rig.enables()['A'] == 0
     s.answer('What now', 'a')
-    s.answer('Which arm is this', '1', 60)
-    m = s.answer('Use this arm', 'y')
+    m = choose_yam(s)
     assert 'YAM (I2RT) (yam)' in s.seen[:m.start()][-300:] and 'not yet run on real hardware' in s.seen[:m.start()][-300:]   # beta: said
     s.expect('OK: all 7 motors', 90)
     s.ctrl_c(); assert s.wait(20) == 130
@@ -532,7 +538,9 @@ def test_detect_works_without_a_terminal_and_touches_nothing(rigs):
     rig = rigs(YAM, cameras=dict(camA=100))
     done = rig.plain('setup', '--detect', '--json')
     out = json.loads(done.stdout[done.stdout.index('{'):])
-    assert out['adapters'][0]['could_be'][0]['arm'] == 'yam' and out['cameras'][0]['source'] == 'usb:camA'
+    candidates = out['adapters'][0]['could_be']
+    assert 'yam' in {m['arm'] for m in candidates if m['fit'] == candidates[0]['fit']}
+    assert out['cameras'][0]['source'] == 'usb:camA'
     assert rig.enables()['A'] == 0 and rig.direct_frames()['A'] == 0
 
 
@@ -603,7 +611,7 @@ def test_setup_over_a_running_robot_switches_the_motors_off_through_roborun(rigs
     rig = rigs(YAM)
     s = rig.roborun('up')
     to_arms(s, rig)
-    s.answer('Which arm is this', '1'); s.answer('Use this arm', 'y')
+    choose_yam(s)
     s.expect('OK: all 7 motors', 60)
     s.answer(SAFE, 'y', 60)
     s.expect('Done: the jaw travels', 90); movement_check(s, 6)
@@ -644,7 +652,7 @@ def test_one_yam_and_one_camera_is_six_questions(rigs):
     rig = rigs(YAM, cameras=dict(camA=100))
     s = rig.roborun('setup')
     to_arms(s, rig)
-    s.answer('Which arm is this', '1'); s.answer('Use this arm', 'y')
+    choose_yam(s)
     s.expect('it is the top camera', 60)
     s.answer(SAFE, 'y', 60); s.expect('Done: the jaw travels', 90)
     movement_check(s, 6)
@@ -694,7 +702,7 @@ def test_up_again_never_kills_a_station_holding_a_raised_arm(rigs):
     rig = rigs(YAM)
     s = rig.roborun('up')
     to_arms(s, rig)
-    s.answer('Which arm is this', '1'); s.answer('Use this arm', 'y')
+    choose_yam(s)
     s.answer(SAFE, 'y', 60); s.expect('Done: the jaw travels', 90)
     movement_check(s, 6)
     s.expect('ready: open https://app.roborun.app', 300); assert s.wait(60) == 0

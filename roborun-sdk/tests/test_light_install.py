@@ -64,7 +64,10 @@ def _names(reqs):
 # ------------------------------------------------------------------------------------------------- packaging
 def test_base_install_is_light_and_robot_extra_is_the_old_full_set():
     base = _names(PYPROJECT['project']['dependencies'])
-    assert base == {'packaging', 'pyyaml', 'roborun-station'}
+    assert base == {'packaging', 'pyyaml', 'roborun-station', 'tomli'}
+    assert [spec for spec in PYPROJECT['project']['dependencies'] if spec.startswith('tomli')] == [
+        "tomli>=2; python_version < '3.11'"
+    ]
     extras = PYPROJECT['project']['optional-dependencies']
     assert extras['robot'] == OLD_BASE                          # install.sh installs the same packages and pins as before
 

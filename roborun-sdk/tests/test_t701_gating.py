@@ -43,6 +43,7 @@ def test_review_and_commissioned_contract(sample, tmp_path):
         w.source, w.active = "fixture", None
         w.read_station = {"status": sample, "cameras": cards}.__getitem__
         status = w.get("/v1/status")
+        assert status["telemetry"]["gripper_rad"] == {"left": 1., "right": 1.}
         g = status["motion_gate"]
         assert g["advisories"] == ["PaXini unplugged · tactile tasks unavailable", "Front camera failed"]
         assert not g["tactile_ready"]
@@ -230,3 +231,17 @@ for(const action of ['move_cartesian','gripper']){
   assert.equal(clearForPlan(g,{...plan,rollout_id:'rollout'}),false);
 }
 """], check=True)
+
+
+def test_finished_task_attendance_never_renews():
+    station = Operator.__new__(Operator)
+    station.active = None
+    station.finished_task = "finished"
+    station.attended = 0
+    assert station.attend({"task_id": "finished"}) == {"attended": False, "finished": True}
+    with pytest.raises(ValueError):
+        station.attend({"task_id": "other"})
+    station.active = {"task_id": "new"}
+    with pytest.raises(ValueError):
+        station.attend({"task_id": "finished"})
+    assert station.attended == 0

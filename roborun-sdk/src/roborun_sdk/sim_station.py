@@ -16,6 +16,7 @@ import mujoco as mj
 import numpy as np
 from PIL import Image
 from roborun_station.simulation import serve
+from roborun_sdk.dashboard_agent import compatible_models
 from roborun_sdk.vlm import _validate
 
 ARM = dict(
@@ -114,6 +115,8 @@ class World:
         )
         self.d = d = mj.MjData(m)
         if self.arm:
+            # The polar arm's unnamed carriage is the body moved by the reach slide.
+            self.carriage = m.jnt_bodyid[m.joint("reach").id]
             d.qpos[5:7] = args.object
         mj.mj_forward(m, d)
         mj.mj_step(m, d, nstep=500)
@@ -161,8 +164,15 @@ class World:
                     name = m.geom(g).name
                     if name in forces:
                         forces[name] += float(f[0])
+            # All four landmarks use the same world-frame FK snapshot. The rail
+            # starts on the yaw axis at carriage height, above the tower origin.
+            carriage = d.xpos[self.carriage].tolist()
+            tower = d.body("tower").xpos
+            shoulder = [float(tower[0]), float(tower[1]), carriage[2]]
+            tool = d.site("tcp").xpos.tolist()
             row.update(
-                tool_pos_m=d.site("tcp").xpos.tolist(),
+                link_points_m={"left": [shoulder, carriage, d.body("hand").xpos.tolist(), tool.copy()]},
+                tool_pos_m=tool,
                 object_pos_m=d.body("object").xpos.tolist(),
                 tracking_error=(d.ctrl - d.qpos[:5]).tolist(),
                 force_n=forces,
@@ -196,6 +206,7 @@ class World:
                     body_move=not self.arm,
                     tools=self.tools,
                     cameras=self.names,
+                    compatible_models=compatible_models(self),
                 )
             if path == "/v1/stop/status":
                 return dict(

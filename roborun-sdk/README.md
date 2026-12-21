@@ -9,7 +9,7 @@ with what it needs to install, start, drive and stop Roborun for you.
 ## 1. Install
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_station-0.1.8-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.8/roborun_sdk-0.1.8-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_station-0.1.9-py3-none-any.whl 'roborun-sdk[robot] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.9/roborun_sdk-0.1.9-py3-none-any.whl'
 ```
 
 Use a fresh Python 3.12 environment. For the local dashboard and MuJoCo without sign-in, follow [dashboard setup](docs/dashboard.md).

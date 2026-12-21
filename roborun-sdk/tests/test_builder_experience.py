@@ -211,7 +211,7 @@ def test_a_driver_that_cannot_load_is_catchable_and_still_a_cli_exit(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------ roborun --version | docs | python
-def test_version_names_the_sdk_the_build_and_the_runtime(tmp_path, monkeypatch, capsys):
+def test_version_names_the_sdk_the_build_and_the_runtime(tmp_path, monkeypatch, capsys, sdk_version):
     prefix = tmp_path / 'roborun' / 'python'; prefix.mkdir(parents=True)
     (tmp_path / 'roborun' / 'build.json').write_text(json.dumps({'build': '20261119-172831-b6abbc5e80'}))
     runtime = tmp_path / 'runtime'; runtime.mkdir()
@@ -222,7 +222,7 @@ def test_version_names_the_sdk_the_build_and_the_runtime(tmp_path, monkeypatch, 
         cli.main(['--version'])
     out = capsys.readouterr().out
     assert done.value.code == 0
-    assert 'roborun-sdk 0.1.0 (build 20261119-172831-b6abbc5e80)' in out and 'robot runtime 2026.11.19+c18915e.092756' in out
+    assert f'roborun-sdk {sdk_version} (build 20261119-172831-b6abbc5e80)' in out and 'robot runtime 2026.11.19+c18915e.092756' in out
     monkeypatch.setenv('MANIFEST_DREAMAPI', str(tmp_path / 'none'))
     assert devkit.version_info()['runtime'] is None and 'not installed yet' in devkit.version_text()
 

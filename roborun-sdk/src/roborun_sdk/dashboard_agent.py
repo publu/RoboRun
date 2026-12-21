@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 
-from .codex_app_server import CodexAppServer, PlannerError, PROVIDER
+from .codex_app_server import CodexAppServer, DEFAULT_MODEL, PlannerError, PROVIDER
 from .vlm import ChatEndpoint
 
 FLAGS = dict(simulated=True, physical_accuracy_eligible=False)
@@ -51,6 +51,26 @@ def schema(world):
             )
         )
     return tools
+
+
+def compatible_models(world):
+    """Describe protocol compatibility only. Never probe, configure or grant access."""
+    info = getattr(world, "camera_info", {})
+    cameras = [name for name in world.names
+               if info.get(name, {}).get("state") in (None, "streaming")]
+    if not cameras:
+        return []
+    return [
+        dict(family=family, protocols=protocols, default_model=model,
+             cameras=cameras.copy(), actions=list(world.tools),
+             modes=["describe", "task"] if world.tools else ["describe"],
+             proposal_only=True)
+        for family, protocols, model in (
+            ("codex", ["codex"], DEFAULT_MODEL),
+            ("offline", ["openai"], "Qwen/Qwen3-VL-2B-Instruct"),
+            ("byo", ["openai", "anthropic"], None),
+        )
+    ]
 
 
 class ParameterBoundsError(ValueError):
@@ -290,6 +310,7 @@ class Agent:
                     kind=w.kind,
                     profile=w.profile,
                     tools=schema(w),
+                    compatible_models=compatible_models(w) if connected else [],
                     cameras=[
                         dict(
                             getattr(w, "camera_info", {}).get(

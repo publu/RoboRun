@@ -101,11 +101,11 @@ def test_offline_is_said_without_an_errno():
     assert e.value.reason == 'connection refused' and 'Errno' not in net.offline_text(e.value)
 
 
-def test_the_user_agent_names_the_release_the_runtime_and_python(tmp_path, monkeypatch):
+def test_the_user_agent_names_the_release_the_runtime_and_python(tmp_path, monkeypatch, sdk_version):
     monkeypatch.setattr(net.sys, 'prefix', str(tmp_path / 'python'))
     (tmp_path / net.BUILD_FILE).write_text(json.dumps({'build': '20261119-172831-b6abbc5e80'}))
     ua = net.user_agent(runtime='2026.11.19+c18915e')
-    assert ua.startswith('roborun-sdk/0.1.0 (build 20261119-172831-b6abbc5e80; runtime 2026.11.19+c18915e; python 3.')
+    assert ua.startswith(f'roborun-sdk/{sdk_version} (build 20261119-172831-b6abbc5e80; runtime 2026.11.19+c18915e; python 3.')
 
 
 def test_plain_http_to_another_computer_is_refused():
