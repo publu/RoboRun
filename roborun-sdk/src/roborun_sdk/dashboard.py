@@ -10,6 +10,19 @@ import re
 from urllib.parse import urlsplit, urlencode
 
 
+def camera_handler(base):
+    """Retain the shared handler's authorization, CORS and provenance headers."""
+    class CameraHandler(base):
+        def respond(self, code, value):
+            if code == 503 and self.command == "GET":
+                match = re.fullmatch(r"/v1/cameras/(top|front|right)[.]jpg", urlsplit(self.path).path)
+                if match:
+                    value = dict(error=f"{match[1]} camera unavailable. Check its status or select a streaming camera.")
+            return super().respond(code, value)
+
+    return CameraHandler
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="roborun dashboard")
     parser.add_argument("--port", type=int, default=18130)
@@ -140,7 +153,7 @@ def main(argv=None):
                 station = Station(args.camera_socket)
         except (ValueError, OSError, RuntimeError) as exc:
             parser.error(str(exc))
-        Handler = dashboard_handler(station, args.port, args.runs_dir, Handler)
+        Handler = camera_handler(dashboard_handler(station, args.port, args.runs_dir, Handler))
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         print(f"http://127.0.0.1:{args.port}/", flush=True)
         server.serve_forever()

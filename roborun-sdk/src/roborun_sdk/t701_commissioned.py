@@ -1,5 +1,6 @@
 """Explicit local operator surface. No remote, viewer, discovery or fallback writes."""
 import json
+import math
 import os
 import re
 import socket
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from .client import Robot, RobotError
 from .dashboard_agent import save, schema
-from .t701_station import Station, REVIEW_ONLY, WORKSPACE
+from .t701_station import Station, WORKSPACE, gate, scoped_interlocks, tactile_ready
 
 ID = r"[0-9a-f]{32}"
 SIDES = ("left", "right")
@@ -107,25 +108,75 @@ def delta(before, after):
     return changes
 
 
-def guards(s):
-    reasons = list(s["operator_guards"])
-    if (s["ready"] is not True or s["motion_enabled"] is not False or s.get("task")
-            or not s["instance"] or type(s["stop_epoch"]) is not int
-            or s["measurement_source"] not in ("physical_measured", "fixture")
-            or not 0 <= time.monotonic()-s["feedback_at"] <= .11):
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _vector(value, size):
+    return isinstance(value, list) and len(value) == size and all(_number(x) for x in value)
+
+
+def commissioned_gate(s, cameras):
+    """Keep the native owner's entire veto list, even when stricter than local policy.
+
+    Some station versions require tactile and both arms for every preview.
+    Never interpret or remove their reasons based on a plan's selected arm.
+    """
+    result = gate(s, cameras, commissioned=True)
+    reasons = result["global_interlocks"]
+    owner = s.get("operator_guards")
+    if not isinstance(owner, list) or not all(isinstance(reason, str) for reason in owner):
+        owner = ["Station operator guards unavailable"]
+    reasons.extend(owner)
+    now = time.monotonic()
+    if (s.get("motion_enabled") is not False
+            or type(s.get("stop_epoch")) is not int or s["stop_epoch"] < 0
+            or s.get("measurement_source") not in ("physical_measured", "fixture")
+            or not _number(s.get("feedback_at")) or not 0 <= now-s["feedback_at"] <= .11
+            or not _number(s.get("feedback_age_s")) or not 0 <= s["feedback_age_s"] <= .11):
         reasons.append("Require fresh idle station feedback")
-    if (s.get("tactile") or {}).get("status") != "fresh":
-        reasons.append("Tactile feedback unavailable")
     for side in SIDES:
-        a = s["arms"][side]
-        if (len(a.get("joints_rad", [])) != 7 or len(a.get("tool_pos_m", [])) != 3
-                or not 0 <= a["gripper_rad"] <= 2.1 or a["can"].get("tx_errors") != 0
-                or a["can"].get("rx_errors") != 0 or any(
-                    m.get("id") != i or not abs(m["rad_s"]) < .035
-                    or not 0 <= time.monotonic()-m["seen_at"] <= .11
-                    for i, m in enumerate(a["motors"], 1))):
-            reasons.append(side + " feedback incomplete or not stationary")
-    return reasons
+        arm = s["arms"].get(side) or {}
+        can = arm.get("can") or {}
+        if (not _vector(arm.get("joints_rad"), 7) or not _vector(arm.get("tool_pos_m"), 3)
+                or not _number(arm.get("gripper_rad")) or not 0 <= arm["gripper_rad"] <= 2.1
+                or any(type(can.get(key)) is not int or can[key] != 0 for key in ("tx_errors", "rx_errors"))
+                or any(type(m.get("id")) is not int or m["id"] != i
+                       or not _number(m.get("rad_s")) or abs(m["rad_s"]) >= .035
+                       or not _number(m.get("seen_at")) or not 0 <= now-m["seen_at"] <= .11
+                       for i, m in enumerate(arm.get("motors") or [], 1))):
+            result["arm_interlocks"][side].append(side + ": feedback incomplete or not stationary")
+    result.update(motion_enabled=s.get("motion_enabled"), commissioned=True,
+                  operator_guards=list(owner), interlocks=scoped_interlocks(result))
+    return result
+
+
+def _reasons(current, side, requires_tactile):
+    reasons = scoped_interlocks(current, side)
+    if requires_tactile and not current["tactile_ready"]:
+        reasons.append("Fresh tactile feedback required")
+    return list(dict.fromkeys(reasons))
+
+
+def guards(s, side=None, *, requires_tactile=False):
+    """A missing, unknown or dual target must satisfy both sets of arm checks."""
+    return _reasons(commissioned_gate(s, {}), side, requires_tactile)
+
+
+def plan_scope(plan):
+    """Only a single validated ordinary step can use one arm without tactile.
+
+    Rollouts do not attest a single arm or absence of tactile dependencies.
+    """
+    steps = plan.get("steps") or []
+    if "rollout_id" in plan or len(steps) != 1:
+        return None, True
+    step = steps[0]
+    if step.get("action") not in ("move_cartesian", "gripper"):
+        return None, True
+    side = step.get("side")
+    tactile = any(item.get("requires_tactile") or item.get("tactile") for item in (plan, step))
+    return side, tactile
 
 
 def bound(plan, run, now):
@@ -139,6 +190,7 @@ def bound(plan, run, now):
 
 class Operator(Station):
     commissioned = True
+    build_gate = staticmethod(commissioned_gate)
 
     def __init__(self, url, camera_socket):
         super().__init__(camera_socket)
@@ -171,12 +223,6 @@ class Operator(Station):
             s = self.status
             if s["measurement_source"] != self.source:
                 raise RuntimeError
-            gate = self.motion_gate
-            # Remove only the explicit review-mode prohibition. Keep every other gate.
-            gate["interlocks"].remove(REVIEW_ONLY)
-            gate["interlocks"].extend(guards(s))
-            gate.update(motion_enabled=s["motion_enabled"], tactile=(s.get("tactile") or {}).get("status"),
-                        calibrated=s["calibrated"], commissioned=True)
             result.update(stop_epoch=s["stop_epoch"], moving=s["moving"] or bool(self.active),
                           ready=result["ready"] and not self.active)
         return result
@@ -215,7 +261,7 @@ class Operator(Station):
                 or plan.get("rollout_id") != rollout or plan.get("steps") != payload.get("steps", [])
                 or (rollout and not re.fullmatch(r"[0-9a-f]{64}", plan["trajectory_digest"]))):
             raise ValueError
-        reasons = [*self.motion_gate["interlocks"], *plan["guard_reasons"]]
+        reasons = [*_reasons(self.motion_gate, *plan_scope(plan)), *plan["guard_reasons"]]
         if not bound(plan, run, time.time()):
             reasons.append("Station plan blocked, stale or mismatched")
         if not rollout:
@@ -262,7 +308,7 @@ class Operator(Station):
             return run
         with self.dispatch:
             if (run["guard_reasons"] or not self.get("/v1/status")["ready"]
-                    or self.motion_gate["interlocks"] or agent.revision() != run["revision"]
+                    or _reasons(self.motion_gate, *plan_scope(plan)) or agent.revision() != run["revision"]
                     or time.monotonic() >= deadline or not bound(plan, run, time.time())
                     or time.monotonic_ns()-run["frames"]["before"]["stamp"] > 27_000_000_000):
                 agent.invalidate("blocked")
@@ -340,6 +386,7 @@ class Operator(Station):
         agent = self.review_agent
         task = run["task_id"]
         seq = 0
+        _, requires_tactile = plan_scope(run["plan"])
         try:
             while True:
                 s = self.read_station("status")
@@ -366,7 +413,7 @@ class Operator(Station):
                         or s["stop_epoch"] != run["before"]["stop_epoch"]
                         or time.monotonic()-self.attended > 1 or len(run["samples"]) > 1500
                         or not 0 <= time.monotonic()-s["feedback_at"] <= .11
-                        or not (s.get("tactile") or {}).get("ok")):
+                        or (requires_tactile and not tactile_ready(s))):
                     raise ValueError
                 if "rollout_id" in run:
                     beat = self.transport.call("tasks/" + task + "/heartbeat", dict(seq=seq))

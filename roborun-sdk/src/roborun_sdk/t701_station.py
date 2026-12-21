@@ -52,39 +52,83 @@ def camera_health(sample):
     return dict(state=state, age_s=measurement("age_s"), fps=measurement("fps"))
 
 
-def gate(status, cameras):
+WAITING = "Waiting for fresh station readiness"
+
+
+def connected(status):
+    age = status.get("feedback_age_s")
+    return bool(status.get("controller") is True and status.get("instance")
+                and type(age) in (int, float) and 0 <= age < .18)
+
+
+def tactile_ready(status):
+    tactile = status.get("tactile") or {}
+    return (tactile.get("ok") is True and tactile.get("status") == "fresh"
+            and not tactile.get("stale") and not tactile.get("error"))
+
+
+def scoped_interlocks(gate, side=None):
+    """Only the validated target can narrow the arm checks. Always retain owner vetoes."""
+    sides = (side,) if side in ("left", "right") else ("left", "right")
+    return [*gate["global_interlocks"],
+            *(reason for name in sides for reason in gate["arm_interlocks"][name])]
+
+
+def gate(status, cameras, *, commissioned=False):
     arms = status["arms"]
     diagnostics = diagnose(arms, status.get("manipulator"))
-    blockers = []
+    global_interlocks = [] if commissioned else [REVIEW_ONLY]
+    arm_interlocks = {"left": [], "right": []}
+    advisories = []
     transport = {}
     for side, report in diagnostics.items():
-        arm = arms.get(side, {})
+        blockers = arm_interlocks[side]
+        arm = arms.get(side) or {}
         motors = arm.get("motors") or []
         transport[side] = dict(can=(arm.get("can") or {}).get("state") or "Unknown",
                                total=len(motors), expected=8,
                                fresh=sum(m.get("fresh") is True for m in motors),
-                               fault_zero=sum(m.get("fault") == 0 for m in motors))
+                               fault_zero=sum(type(m.get("fault")) is int and m["fault"] == 0 for m in motors))
         geometry = report["geometry"]
         if geometry["state"] != "measured":
             blockers.append(side + ": " + geometry["detail"])
-        if report["last_error"]:
-            blockers.append(side + ": " + report["last_error"].removeprefix(side + ": "))
-        if (not arm.get("ok") or arm.get("can", {}).get("state") != "OK"
-                or len(arm.get("motors", [])) != 8
-                or any(not m.get("fresh") or m.get("fault") != 0 for m in arm.get("motors", []))):
+        for error in (report["last_error"], arm.get("last_error")):
+            if error:
+                reason = side + ": " + str(error).removeprefix(side + ": ")
+                if reason not in blockers:
+                    blockers.append(reason)
+        summary = transport[side]
+        if (arm.get("ok") is not True or summary["can"] != "OK"
+                or not summary["total"] == summary["fresh"] == summary["fault_zero"] == 8):
             blockers.append(side + ": check motor feedback")
         if len(report["checks"]) != 7 or not all(j["command_ok"] for j in report["checks"]):
             blockers.append(side + ": joint readiness unverified")
     tactile = status.get("tactile") or {}
-    if not tactile.get("ok"):
-        blockers.append(tactile.get("error") or "Tactile unavailable")
-    if not status.get("calibrated"):
-        blockers.append("Table calibration unverified")
-    if status.get("moving") or any((status.get("holding") or {}).values()):
-        blockers.append("Controller active")
-    blockers.append(REVIEW_ONLY)
-    return dict(motion_enabled=False, on_site_approval_required=True, interlocks=blockers,
-                transport=transport, joint_diagnostics=diagnostics, cameras=cameras, recovery=RECOVERY)
+    fresh = tactile_ready(status)
+    if not fresh:
+        unplugged = tactile.get("status") == "unplugged" or tactile.get("error") == "PaXini adapter not found"
+        label = "unplugged" if unplugged else "unavailable"
+        advisories.append(f"PaXini {label} · tactile tasks unavailable")
+    for name, card in cameras.items():
+        if card.get("state") in ("failed", "offline", "retrying", "stale"):
+            advisories.append(f"{name.capitalize()} camera {card['state']}")
+    if not connected(status):
+        global_interlocks.append("Controller feedback missing or stale")
+    if status.get("ready") is not True or status.get("monitor_ready") is not True:
+        global_interlocks.append(WAITING)
+    if status.get("calibrated") is not True:
+        global_interlocks.append("Table calibration unverified")
+    if (status.get("moving") is not False or status.get("motion_enabled") or status.get("task")
+            or any((status.get("holding") or {}).values())):
+        global_interlocks.append("Controller active or idle state unknown")
+    result = dict(mode="commissioned" if commissioned else "review_only",
+                  motion_enabled=False, on_site_approval_required=True,
+                  global_interlocks=global_interlocks, arm_interlocks=arm_interlocks,
+                  advisories=advisories, tactile=tactile.get("status"), tactile_ready=fresh,
+                  calibrated=status.get("calibrated") is True, transport=transport,
+                  joint_diagnostics=diagnostics, cameras=cameras, recovery=RECOVERY)
+    result["interlocks"] = scoped_interlocks(result)
+    return result
 
 
 class Station:
@@ -105,7 +149,7 @@ class Station:
 
     def __init__(self, camera_socket):
         self.lock = threading.RLock()
-        self.frame_lock = threading.Lock()
+        self.frame_locks = {name: threading.Lock() for name in self.names}
         self.socket = str(Path(camera_socket).expanduser())
         if sys.platform.startswith("linux") and len(os.fsencode(self.socket)) >= 108:
             raise ValueError("Camera broker socket path exceeds the Linux AF_UNIX limit "
@@ -116,33 +160,46 @@ class Station:
         self.camera_info = {}
 
     def frame(self, name):
+        if name not in self.names:
+            raise ValueError
+        if self.camera_info.get(name, {}).get("state") in ("failed", "offline", "retrying"):
+            raise RuntimeError("Camera unavailable")
+        # A secondary camera must never hold another camera's broker or privacy filter lock.
+        lock = self.frame_locks[name]
+        if not lock.acquire(timeout=.75):
+            raise RuntimeError("Camera busy")
+        try:
+            return self._capture(name)
+        except (OSError, EOFError, KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError("Camera unavailable") from exc
+        finally:
+            lock.release()
+
+    def _capture(self, name):
         from . import cameras, camera_privacy
         import numpy as np
         import cv2
-        if name not in self.names:
-            raise ValueError
-        with self.frame_lock:
-            with socket.socket(socket.AF_UNIX) as conn:
-                conn.settimeout(2)
-                conn.connect(self.socket)
-                cameras.send(conn, json.dumps(dict(operation="frame", role=name)).encode())
-                packet = cameras.receive(conn, 32 << 20)
-            with np.load(io.BytesIO(packet), allow_pickle=False) as data:
-                meta = json.loads(data["metadata"].tobytes())
-                rgb = data["rgb"]
-            if meta["role"] != name or meta["acquisition_timestamp_verified"] is not True:
-                raise RuntimeError
-            stamp = int(meta["acquired_at_s"] * 1e9)
-            try:
-                if name not in self.filters:
-                    self.filters[name] = camera_privacy.FaceBlur()
-                rgb, _ = self.filters[name].apply(rgb)
-                ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-            except (camera_privacy.BlurUnavailable, cv2.error) as exc:
-                raise RuntimeError from exc
-            if not ok or not 0 <= time.monotonic_ns() - stamp < 2_000_000_000:
-                raise RuntimeError
-            return jpg.tobytes(), stamp
+        with socket.socket(socket.AF_UNIX) as conn:
+            conn.settimeout(.75)
+            conn.connect(self.socket)
+            cameras.send(conn, json.dumps(dict(operation="frame", role=name)).encode())
+            packet = cameras.receive(conn, 32 << 20)
+        with np.load(io.BytesIO(packet), allow_pickle=False) as data:
+            meta = json.loads(data["metadata"].tobytes())
+            rgb = data["rgb"]
+        if meta["role"] != name or meta["acquisition_timestamp_verified"] is not True:
+            raise RuntimeError
+        stamp = int(meta["acquired_at_s"] * 1e9)
+        try:
+            if name not in self.filters:
+                self.filters[name] = camera_privacy.FaceBlur()
+            rgb, _ = self.filters[name].apply(rgb)
+            ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        except (camera_privacy.BlurUnavailable, cv2.error) as exc:
+            raise RuntimeError from exc
+        if not ok or not 0 <= time.monotonic_ns() - stamp < 2_000_000_000:
+            raise RuntimeError
+        return jpg.tobytes(), stamp
 
     def running(self):
         return bool(self.status["moving"])
@@ -155,10 +212,16 @@ class Station:
             pose.append([[m.get("id"), m.get("encoder_rad")] for m in arm.get("motors", [])])
             pose.append([arm.get(k) for k in ("joints_rad", "gripper_rad", "tool_pos_m",
                                               "low_z_mm", "table_z_mm")])
+        reasons = self.motion_gate["interlocks"]
+        if self.motion_gate["mode"] == "review_only":
+            # Agent.station_status invalidates tasks on a monitor gap. Scene
+            # descriptions must survive that gap when pose and contact are stable.
+            reasons = [reason for reason in reasons if reason != WAITING]
         return dict(qpos=[self.status.get("instance"), self.status["moving"], pose,
-                          self.motion_gate["interlocks"], self.status.get("stop_epoch")])
+                          reasons, self.status.get("stop_epoch")])
 
     read_station = staticmethod(read_station)
+    build_gate = staticmethod(gate)
 
     def get(self, path):
         if path == "/v1/stop/status":
@@ -185,18 +248,16 @@ class Station:
             for name, card in self.camera_info.items()
         }
         self.status = s
-        self.motion_gate = gate(s, self.camera_info)
+        self.motion_gate = self.build_gate(s, self.camera_info)
         for side, report in self.motion_gate["joint_diagnostics"].items():
             for key in report["geometry"]["invalid_fields"]:
                 if side in s["arms"]:
                     s["arms"][side][key] = None
-        connected = bool(s.get("controller") and s.get("instance") and
-                         type(s.get("feedback_age_s")) in (int, float) and
-                         0 <= s["feedback_age_s"] < .18)
-        ok = connected and bool(s.get("monitor_ready"))
+        contact = connected(s)
+        ok = contact and bool(s.get("monitor_ready"))
         # Review can use its independently timestamped camera broker while the
         # controller's aggregate workspace-camera monitor is waiting for a frame.
-        review = {} if getattr(self, "commissioned", False) else {"review_connected": connected}
+        review = {} if getattr(self, "commissioned", False) else {"review_connected": contact}
         return dict(ok=ok, ready=ok and not s["moving"], instance=self.instance, **review,
                     moving=s["moving"], motion_gate=self.motion_gate, agent_review=True,
                     telemetry={side: {k: arm.get(k) for k in

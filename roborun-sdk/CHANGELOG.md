@@ -11,6 +11,13 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.8
+
+The dashboard opens on a live camera stage with secondary views, an operator
+status panel, model settings and run history. T701 diagnostics separate global
+and per-arm checks from camera and tactile advisories. Native station vetoes
+always apply. The default T701 dashboard remains review only.
+
 ## 0.1.7
 
 T701 review separates fresh controller feedback from workspace camera readiness.
