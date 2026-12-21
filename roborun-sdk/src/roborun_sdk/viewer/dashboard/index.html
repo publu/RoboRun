@@ -21,11 +21,11 @@
 <div class="row"><button id="scan">Find stations</button><button id="sim" class="primary">Try in MuJoCo</button><button id="own">Connect my robot</button></div>
 <p class="hint">For physical review, run <code>roborun dashboard --t701</code> on the camera host with the SDK cameras extra. Motor control stays local.</p>
 <div id="setup" hidden><p>Install in a fresh Python 3.12 environment, then run the station and dashboard in separate terminals.</p>
-<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl' mujoco==3.17.0
+<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_station-0.1.6-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_sdk-0.1.6-py3-none-any.whl' mujoco==3.17.0
 roborun sim <span id="kind">arm</span>
 roborun dashboard</pre>
 <label>Simulation <select id="world"><option>arm</option><option>rover</option></select></label></div>
-<p id="custom" hidden>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
+<p id="custom" hidden>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_station-0.1.6-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_sdk-0.1.6-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
 <p hidden id="network">Allow Local Network Access in your browser’s site settings. Check the station URL and make sure the station is running, then retry.</p>
 <form id="station"><label>Station URL<input type="url" required id="url"></label><button class="primary">Connect</button></form>
 </section>

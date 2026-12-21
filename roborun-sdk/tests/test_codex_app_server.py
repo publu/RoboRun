@@ -47,6 +47,10 @@ for line in sys.stdin:
         record('thread', data)
         result = dict(thread=dict(id='t'), model='other' if mode=='wrong' else data['model'],
                       modelProvider='other' if mode=='redirect' else 'openai')
+        if mode == 'omitted':
+            del result['modelProvider']
+        if mode == 'numeric':
+            result['modelProvider'] = 1
     elif method == 'account/read':
         result = dict(account=None if mode=='out' else dict(type='chatgpt'))
     elif method == 'turn/start':
@@ -93,11 +97,25 @@ def test_check_is_ephemeral_and_tool_free(peer):
 
 
 @pytest.mark.parametrize("mode,error", [("wrong", "did not select"), ("out", "signed out"),
-                                        ("redirect", "different provider")])
+                                        ("redirect", "OpenAI provider")])
 def test_no_fallback_or_image(peer, mode, error):
     (peer / "mode").write_text(mode)
     with pytest.raises(PlannerError, match=error):
         CodexAppServer().raw({}, b"\xff\xd8")
+    assert not (peer / "turn").exists()
+
+
+@pytest.mark.parametrize("mode", ["omitted", "numeric"])
+@pytest.mark.parametrize("check", [True, False])
+def test_explicit_provider_required(peer, mode, check):
+    (peer / "mode").write_text(mode)
+    planner = CodexAppServer()
+    with pytest.raises(PlannerError, match="OpenAI provider"):
+        if check:
+            planner.check()
+        else:
+            planner.raw({"camera": "front"}, b"\xff\xd8")
+    assert (peer / "thread").exists()
     assert not (peer / "turn").exists()
 
 

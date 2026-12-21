@@ -5,7 +5,8 @@ const write = (id,value) => $(id).textContent = value;
 const query = new URLSearchParams(location.search);
 const data = ['jpeg','instruction','tools'];
 let base, session, caps, pending, current, lastFrame=0, stamp=0, busy=false, moving=false, modelReady=false, live=false;
-let contact=null, frameAge=0, stopping=false, stopEpoch=0;
+let contact=null, frameAge=0, stopping=false, dispatching=false, actionEpoch=0;
+const activeRun=r=>r?.state==='executing'||r?.state==='running';
 const agentStation=c=>c?.simulated===true||c?.simulated===false&&c.agent_review===true;
 const isCodex=()=>$('protocol').value==='codex';
 const defaultModelId='gpt-6.3-astra';
@@ -20,31 +21,33 @@ $('localModel').onclick=()=>{
   $('name').value='Qwen/Qwen3-VL-2B-Instruct';$('protocol').value='openai';
   $('settings').oninput();
 };
-async function planState(){
+function planState(){
   const run=current,plan=run?.plan;
   const armed=plan&&pending===run;
   const left=armed?Math.max(0,Math.ceil(plan.expires_at-Date.now()/1000)):0;
   const ready=!!(live&&caps?.commissioned&&armed&&left&&plan.executable&&
-    !run.guard_reasons.length&&!caps.motion_gate.interlocks.length&&!moving);
+    !run.guard_reasons.length&&!caps.motion_gate.interlocks.length&&!moving&&!busy&&!stopping);
   if(plan)write('deadline',armed?(left?left+' s remaining':'Expired'):'Closed · '+run.state);
+  const phase=stopping?'Stopping':dispatching?'Dispatching':moving?'Executing':'';
+  if(caps?.simulated)write('badge',phase?'Simulated · '+phase:'Simulated');
   if(caps?.commissioned){
     const prefix=caps.measurement_source==='fixture'?'Offline simulated-owner harness':'Hardware';
-    write('badge',prefix+' · Commissioned controls · '+(moving?'Executing':ready?'Ready — On-site approval required':'Blocked'));
-    write('gateTitle',moving?'Supervised execution':ready?'Check workspace before approval':'Motion blocked');
+    write('badge',prefix+' · Commissioned controls · '+(phase||(ready?'Ready — On-site approval required':'Blocked')));
+    write('gateTitle',stopping?'Stopping':dispatching?'Dispatching plan':moving?'Supervised execution':ready?'Check workspace before approval':'Motion blocked');
     $('gate').classList.toggle('ready',ready);
     $('onSite').disabled=!ready;
     if(!ready)$('onSite').checked=false;
-  }
+  }else $('onSite').disabled=true;
   return ready;
 }
 $('onSite').onchange=controls;
 setInterval(()=>{if(caps?.commissioned)controls()},250);
 let attending=false;
 setInterval(async()=>{
-  if(!live||!caps?.commissioned||current?.state!=='executing'||document.hidden||attending||stopping)return;
+  if(!live||!caps?.commissioned||!activeRun(current)||document.hidden||attending||stopping)return;
   attending=true;
   try{await post('attend',{task_id:current.task_id},600)}
-  catch{if(current?.state==='executing')write('progress','Checking station task state…')}
+  catch{if(activeRun(current))write('progress','Checking station task state…')}
   finally{attending=false}
 },180);
 $('primitive').onchange=()=>{
@@ -60,13 +63,18 @@ $('primitive').onchange=()=>{
   }));
 };
 $('manual').onsubmit=handle(async()=>{
-  if(busy||moving||!live)return;
+  if(busy||moving||stopping||!live||pending)return;
   const tool=$('primitive').value,body={camera:$('camera').value};
   const args=Object.fromEntries([...$('inputs').querySelectorAll('input')].map(i=>[i.name,i.type==='number'?i.valueAsNumber:i.value]));
   if(tool==='rollout')body.rollout_id=args.rollout_id;
   else body.action={tool,arguments:args};
   busy=true;controls();
-  try{display(await post('preview',body),true);await recent()}
+  const epoch=actionEpoch;
+  try{
+    const run=await post('preview',body);
+    if(epoch!==actionEpoch)return;
+    display(run,true);await recent();
+  }
   finally{busy=false;controls()}
 });
 function discover(){
@@ -119,18 +127,20 @@ function pill(id,state,ok){
 }
 function controls(){
   const fresh=performance.now()-lastFrame+frameAge<3000 && lastFrame>0;
-  $('ask').disabled=$('scene').disabled=!live||!fresh||!sharing||!modelReady||busy||moving;
-  $('take').disabled=!live||!fresh||busy||moving;
+  const locked=busy||moving||stopping;
   const ready=planState();
-  $('manual').querySelector('button').disabled=!live||!fresh||busy||moving||!!pending;
-  $('approve').disabled=!live||!fresh||busy||moving||!pending||(caps?.commissioned&&(!ready||!$('onSite').checked));
-  $('camera').disabled=busy||moving;
-  for(const input of $('settings').elements)input.disabled=busy||moving;
-  $('astraModel').disabled=$('localModel').disabled=busy||moving;
-  $('endpoint').disabled=isCodex()||busy||moving;
+  $('ask').disabled=$('scene').disabled=!live||!fresh||!sharing||!modelReady||locked;
+  $('take').disabled=$('correct').querySelector('button').disabled=!live||!fresh||locked;
+  $('manual').querySelector('button').disabled=!live||!fresh||locked||!!pending;
+  $('reject').disabled=!live||locked||!pending;
+  $('approve').disabled=!live||!fresh||locked||!pending||(caps?.commissioned&&(!ready||!$('onSite').checked));
+  $('camera').disabled=locked;
+  for(const input of $('settings').elements)input.disabled=locked;
+  $('astraModel').disabled=$('localModel').disabled=locked;
+  $('endpoint').disabled=isCodex()||locked;
   $('endpoint').required=!isCodex();
   show('urlField',!isCodex());show('httpNote',!isCodex());show('codexNote',isCodex());
-  $('consent').disabled=busy||!modelReady;
+  $('consent').disabled=locked||!modelReady;
   const age=lastFrame?((performance.now()-lastFrame+frameAge)/1000).toFixed(1)+' s':'unavailable';
   const state=live?(fresh?'● Live':'Stale'):($('monitor').hidden?'Offline':'Read-only');
   write('fresh',contact?state+' · Frame age '+age+' · Last contact '+contact.toLocaleString():'');
@@ -165,11 +175,11 @@ $('model').onclick=()=>{
   $('config').open=true;$(isCodex()?'name':'endpoint').focus();
 };
 async function check(){
-  const epoch=stopEpoch, station=generation;
+  const epoch=actionEpoch, station=generation;
   busy=true;modelReady=false;verified='';controls();pill('model','Checking');
   try{
     const m=await post('model/check',{},isCodex()?40000:8000);
-    if(epoch!==stopEpoch||station!==generation)return;
+    if(epoch!==actionEpoch||station!==generation)return;
     modelReady=m.status==='ready'&&(!isCodex()||
       (m.protocol==='codex'&&m.selected_model===$('name').value&&m.transport==='stdio'));
     if(modelReady)verified=m.selected_model||m.model;
@@ -193,12 +203,12 @@ $('settings').oninput=()=>{
   clear();verified='';modelReady=false;shareText();pill('model','Unsaved');controls();
 };
 $('consent').onchange=handle(async()=>{
-  const epoch=stopEpoch;
+  const epoch=actionEpoch;
   const cameras=$('consent').checked?[$('camera').value]:[];
   clear();$('consent').checked=!!cameras.length;busy=true;controls();
   try{
     const c=await post('consent',{cameras,data,model:config(),simulated:caps.simulated});
-    sharing=$('consent').checked=epoch===stopEpoch&&c.cameras.includes($('camera').value);
+    sharing=$('consent').checked=epoch===actionEpoch&&c.cameras.includes($('camera').value);
   }finally{busy=false;$('consent').checked=sharing;controls()}
 });
 $('camera').onchange=handle(async()=>{
@@ -250,7 +260,7 @@ function feedback(s){
     if(caps.commissioned)write('stationState','Station motion_enabled = '+gate.motion_enabled+' · tactile '+gate.tactile+' · table calibrated '+gate.calibrated+' · stop epoch '+s.stop_epoch+'\nKeep this tab visible. STOP requests station braking.');
     const readings=Object.entries(gate.joint_diagnostics).filter(([,r])=>r.geometry);
     const labels=readings.map(([side,r])=>side+': '+r.geometry.detail);
-    write('reasons',gate.interlocks.filter(text=>!labels.includes(text)).join(' · ')||(pending?'Review the exact plan below.':'Request a fresh station preview.'));
+    write('reasons',gate.interlocks.filter(text=>!labels.includes(text)).join(' · ')||(moving?'Supervise the active task.':pending?'Review the exact plan below.':'Request a fresh station preview.'));
     $('geometry').replaceChildren(...readings.map(([,r],i)=>{
       const item=document.createElement('div');
       item.textContent=labels[i];
@@ -310,7 +320,7 @@ async function connect(){
   if((moving||busy||stopping)&&live)throw Error("Stop motion before switching stations.");
   const address=stationOrigin($('url').value);
   if(live&&address!==base&&query.has('station'))history.replaceState(null,'',location.pathname);
-  release();generation++;live=false;modelReady=false;session=null;current=null;lastFrame=stamp=0;clear();
+  release();generation++;actionEpoch++;live=false;modelReady=false;session=null;current=null;lastFrame=stamp=0;clear();
   contact=null;controls();
   show('network',location.origin==='https://app.roborun.app');
   base=address;
@@ -420,26 +430,33 @@ function display(r,propose=false){
   controls();
 }
 async function recent(){
+  const epoch=actionEpoch;
   const {runs}=await api('runs');
+  if(epoch!==actionEpoch)return;
   $('runs').replaceChildren(...runs.map(r=>{
     const button=document.createElement('button');
     button.textContent=(r.parent_id?'Correction · '+r.proposal.tool:r.instruction)+' · '+r.state+' · '+r.outcome;
-    button.onclick=handle(async()=>{display(await api('runs/'+r.id));$('result').focus()});
+    button.onclick=handle(async()=>{
+      if(moving||busy||stopping)return;
+      const version=actionEpoch,run=await api('runs/'+r.id);
+      if(version!==actionEpoch||moving||busy||stopping)return;
+      display(run);$('result').focus();
+    });
     return button;
   }));
   if(!runs.length)write('runs','No runs yet. Ask about the scene to start.');
 }
 async function ask(instruction,mode='task'){
-  const epoch=stopEpoch;
+  const epoch=actionEpoch;
   if(!instruction.trim())throw Error('Enter an instruction.');
   busy=true;pending=null;show('decision',false);controls();write('answer','Waiting for the model…');
   try{
     const result=await post('ask',{instruction,mode,camera:$('camera').value},130000);
-    if(epoch!==stopEpoch)return;
+    if(epoch!==actionEpoch)return;
     display({...result,mode},mode==='task');
     await recent();
   }catch(error){
-    if(epoch!==stopEpoch)return;
+    if(epoch!==actionEpoch)return;
     write('answer','No current proposal. Check the model and try again.');
     const m=await api('agent/model');
     if(m.status==='unavailable'){
@@ -452,6 +469,7 @@ async function ask(instruction,mode='task'){
 $('task').onsubmit=handle(()=>ask($('instruction').value));
 $('scene').onclick=handle(()=>ask($('instruction').value.trim()||'What do you see in the current scene? Describe only. Do not propose motion.','describe'));
 for(const op of ['approve','reject'])$(op).onclick=handle(async()=>{
+  if(!pending||moving||busy||stopping)return;
   const {proposal_id,revision,plan}=pending;
   const decision={proposal_id,revision};
   if(plan){
@@ -462,19 +480,59 @@ for(const op of ['approve','reject'])$(op).onclick=handle(async()=>{
       if(plan.trajectory_digest)decision.trajectory_digest=plan.trajectory_digest;
     }
   }
-  pending=null;show('decision',false);busy=true;controls();
-  try{display(await post(op,decision));await recent()}
-  finally{busy=false;controls()}
+  // Invalidate every read started before the decision, including its error path.
+  const epoch=++actionEpoch;
+  pending=null;show('decision',false);busy=true;
+  dispatching=op==='approve'&&(caps.simulated||!!caps.commissioned);
+  if(dispatching){
+    moving=true;
+    write('motion','Dispatching');
+    write('measured','Dispatching · awaiting station response');
+    if(caps.commissioned){
+      write('stationState','Awaiting station feedback. Keep this tab visible.');
+      write('reasons','Supervise the task. STOP requests station braking.');
+    }
+  }
+  controls();
+  try{
+    const r=await post(op,decision);
+    if(epoch!==actionEpoch)return;
+    dispatching=false;
+    moving=activeRun(r)||r.moving===true;
+    write('motion',moving?'Executing':r.stop?.confirmed?'Stopped':r.state==='failed'?'Failed':
+      r.state==='blocked'?'Blocked':caps.commissioned?'On site':caps.simulated?'Idle':'Review only');
+    if(r.state==='failed'||r.state==='blocked')notice(r.feedback||r.stop?.message||r.state);
+    display(r);
+  }catch(error){
+    if(epoch!==actionEpoch)return;
+    if(dispatching){
+      write('motion','Confirming status');
+      write('measured',error.message);
+      try{
+        const s=await api('status');
+        if(epoch!==actionEpoch)return;
+        dispatching=false;
+        feedback(s);
+      }catch{
+        if(epoch!==actionEpoch)return;
+        write('motion','Unknown');
+        notice(error.message+' · Motion unconfirmed. Use STOP and check the station.');
+        return;
+      }
+    }
+    notice(error);return;
+  }finally{dispatching=false;busy=false;controls()}
+  try{await recent()}catch{if(epoch===actionEpoch)write('progress','Run history unavailable.')}
 });
 $('stop').onclick=handle(async()=>{
   if(stopping)return;
-  stopping=true;stopEpoch++;
+  stopping=true;dispatching=false;const epoch=++actionEpoch;
   clear();write('motion','Stopping');
   let result;
   try{
     result=await api('stop',{});
     if(!result.local_aborted&&!result.confirmed)throw Error();
-    if(result.confirmed)moving=false;
+    moving=false;
     write('motion',result.local_aborted?'Review only':'Stopped');
     notice(result.message||'Stop confirmed. Renew sharing before asking again.');
     if(result.local_aborted||busy)write('answer',result.message||'Request stopped.');
@@ -484,32 +542,44 @@ $('stop').onclick=handle(async()=>{
     return;
   }finally{stopping=false;controls()}
   try{
-    if(current?.state==='proposed')display(await api('runs/'+current.id));
+    const run=current;
+    if(run?.state==='proposed'||activeRun(run)){
+      const result=await api('runs/'+run.id);
+      if(epoch!==actionEpoch||run!==current)return;
+      display(result);
+    }
     await recent();
   }catch{write('progress','Run history unavailable. Reconnect to refresh.')}
 });
 async function poll(){
   controls();
-  if(stopping||polling||(!live&&$('monitor').hidden))return;
+  if(stopping||dispatching||polling||(!live&&$('monitor').hidden))return;
   const version=generation;
-  const epoch=stopEpoch;
+  const epoch=actionEpoch;
   polling=true;
   try{
     const previous=pending;
     const s=await api('status',undefined,3000);
-    if(epoch!==stopEpoch)return;
+    if(epoch!==actionEpoch)return;
     if(!live){hardwareStatus(s);return}
     if(!s.connected||s.instance!==caps.instance){disconnect();return}
     pill('robot','Connected',true);
     feedback(s);
     if(previous===pending&&pending&&(s.revision!==pending.revision||s.pending_proposal_id!==pending.proposal_id)){
-      clear();if(current?.plan)display(await api('runs/'+current.id));notice('Proposal expired or the pose changed. Renew sharing and ask again.');
+      clear();
+      if(current?.plan){
+        const expired=await api('runs/'+current.id);
+        if(epoch!==actionEpoch||expired.id!==current?.id)return;
+        display(expired);
+      }
+      notice('Proposal expired or the pose changed. Renew sharing and ask again.');
     }
-    if(current?.state==='executing'){
+    if(activeRun(current)){
       const r=await api('runs/'+current.id);
-      if(r.state!=='executing'){if(r.stop){clear();notice(r.stop.message)}display(r);await recent()}else if(r.plan)write('measured','Executing · '+(r.phase||'')+' · '+r.task_id+' · '+r.samples.length+' measurements');
+      if(epoch!==actionEpoch||r.id!==current?.id)return;
+      if(!activeRun(r)){if(r.stop){clear();notice(r.stop.message)}display(r);await recent()}else if(r.plan)write('measured','Executing · '+(r.phase||'')+' · '+r.task_id+' · '+r.samples.length+' measurements');
     }
-  }catch{if(version===generation)disconnect()}finally{polling=false}
+  }catch{if(version===generation&&epoch===actionEpoch)disconnect()}finally{polling=false}
 }
 setInterval(frame,500);setInterval(poll,850);
 if($('url').value==='http://127.0.0.1:18121'){
@@ -601,8 +671,11 @@ $('tool').onchange=()=>{
   }));
 };
 $('correct').onsubmit=handle(async()=>{
+  if(busy||moving||stopping)return;
+  const epoch=actionEpoch;
   const args=Object.fromEntries([...$('args').querySelectorAll('input')].map(i=>[i.dataset.key,i.type==='checkbox'?i.checked:i.type==='number'?i.valueAsNumber:i.value]));
   const run=await api('runs/'+current.id+'/correction',{revision:$('correct').dataset.revision,action:{tool:$('tool').value,arguments:args}});
+  if(epoch!==actionEpoch)return;
   display(run,true);$('approve').focus();
 });
 if(query.has('station')||localStorage.getItem('station'))connect().catch(notice);

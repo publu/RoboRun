@@ -310,7 +310,9 @@ class Operator(Station):
             if (s["instance"] != self.status["instance"] or s["moving"]
                     or type(s["stop_epoch"]) is not int or any(s["holding"].values())):
                 raise ValueError
-            result.update(stop_epoch=s["stop_epoch"], task_state=(s.get("latest") or {}).get("status"),
+            # The monitor later records the terminal state at the run's top level.
+            result.update(snapshot_at_stop_response=True, stop_epoch=s["stop_epoch"],
+                          task_state=(s.get("latest") or {}).get("status"),
                           message="Station confirmed STOP · epoch " + str(s["stop_epoch"]))
         except Exception:
             result = dict(confirmed=False, message=EMERGENCY)

@@ -7,18 +7,18 @@ The local dashboard runs on your computer. Start with simulation. It does not re
 Use a fresh Python 3.12 environment with a working MuJoCo graphics backend (EGL on Linux).
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl' mujoco==3.17.0
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_station-0.1.6-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_sdk-0.1.6-py3-none-any.whl' mujoco==3.17.0
 ```
 
-With the two 0.1.5 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.5' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
+With the two 0.1.6 release wheels in `./dist`, run `python -m pip install --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.6' mujoco==3.17.0`. This still uses PyPI or your configured index for dependencies. The two RoboRun wheels alone are insufficient for offline installation.
 
 For offline use, prepare a complete wheelhouse on a connected machine with the same OS, architecture and Python version. Include both release wheels and every transitive dependency. Transfer the resulting directory to the offline computer.
 
 ```sh
 # Connected computer
-python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.5' mujoco==3.17.0
+python -m pip download --only-binary=:all: --dest wheelhouse --find-links ./dist 'roborun-sdk[sim,dataset]==0.1.6' mujoco==3.17.0
 # Offline computer
-python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.5' mujoco==3.17.0
+python -m pip install --no-index --find-links ./wheelhouse 'roborun-sdk[sim,dataset]==0.1.6' mujoco==3.17.0
 ```
 
 The optional local model needs its own dependencies and weight files.
@@ -58,7 +58,7 @@ Run `python cart.py`. Choose **Connect my robot** and enter `http://127.0.0.1:18
 For a custom station that already runs separately, the dashboard alone needs only the base pair.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_station-0.1.6-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_sdk-0.1.6-py3-none-any.whl
 roborun dashboard
 ```
 
@@ -86,7 +86,7 @@ Each inner array holds one ordered sample with consistent coordinate order and u
 Sign in with the Codex CLI on the station host. In **02 / Connect a model**, select
 **Codex app-server · GPT-6.3 Astra** and **Save & check**. The dashboard starts an
 ephemeral, read-only app-server over stdio and checks the signed-in account and
-exact requested model ID without sending a frame. The default is `gpt-6.3-astra`.
+exact requested model ID without sending a frame. The default is `gpt-6.3-astra`. Each check and image request requires an explicit `openai` provider and the exact model ID.
 You can edit the ID. A different selection by the server blocks the request.
 There is no automatic fallback and no local model, weights or HTTP URL required.
 
@@ -107,7 +107,7 @@ Only an explicitly commissioned station can accept hardware approvals with
 For local CPU inference, use a separate Python 3.12 environment. Download the Qwen snapshot once with the Hugging Face CLI. The server reads local files only. CPU inference was tested with Transformers 5.5.4 in the build walkthrough and 5.24.1 in independent verification. The command below selects the latter. The tested CPU pair was torch 2.16.0+cpu and torchvision 0.29.2+cpu. The SDK wheel bundles the example Python modules under `roborun_sdk._docs.examples`, so the module command runs without a checkout.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_station-0.1.6-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_sdk-0.1.6-py3-none-any.whl
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 python -m pip install torchvision --index-url https://download.pytorch.org/whl/cpu
 python -m pip install 'transformers==5.24.1' pillow huggingface_hub
@@ -127,6 +127,12 @@ The review adapter reads local telemetry on port 8120 using GET only. It obtains
 The adapter maps side-specific absolute gripper angles (0–2.1 rad) or XYZ tool deltas (±0.5 m per axis) to native steps. Review both arms’ model-relative clearances and any missing references. An inactive arm more than 35 mm below its configured table fails the teleoperation entry check. This does not prove contact or indicate a recovery direction. Check encoder registration and the physical table on site. The preview estimates clearance at fixed orientation. A change in either arm’s encoder readings invalidates the proposal. Corrections capture the original run’s camera, identified before review. It cannot certify reachability or collision clearance. Approval is refused even when telemetry is healthy. On-site commissioning and a separate execution-capable station are required. STOP cancels pending local work and consent. Use the physical emergency stop for the arm. Before and after images bracket review only. Corrected labels never count as executed demonstrations.
 
 ## Commissioned T701-HT controls
+
+Approval shows **Dispatching** immediately. **Executing** indicates an active task.
+STOP remains available. In a stopped run, `stop.snapshot_at_stop_response=true`
+marks `stop.task_state` as the immediate station observation. It may still read
+`running`. Read the top-level `task_state` after monitoring finishes for the
+terminal outcome. Treat any unconfirmed stop as an emergency.
 
 Use this mode only with a separately commissioned local station and an on-site operator. Review mode has no motor transport. The hosted viewer, the normal API on 8120 and the viewer proxy on 8135 cannot be selected as the dashboard's commissioned endpoint.
 
@@ -166,7 +172,7 @@ Native `video2vector` projection runs in the hosted private service. The public 
 Given a plan, the SDK runs `vector2video` forward kinematics and preview rendering locally. Try the bundled synthetic example in a fresh environment.
 
 ```sh
-python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl'
+python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_station-0.1.6-py3-none-any.whl 'roborun-sdk[render] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.6/roborun_sdk-0.1.6-py3-none-any.whl'
 python -m roborun_sdk._docs.examples.vector2video
 ```
 

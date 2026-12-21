@@ -160,12 +160,13 @@ class CodexAppServer:
                 pump.start()
                 timer.start()
                 rpc(1, "initialize", clientInfo=dict(name="roborun_dashboard_planner",
-                    title="RoboRun visual planner", version="0.1.5"))
+                    title="RoboRun visual planner", version="0.1.6"))
                 send(dict(method="initialized", params={}))
                 session = rpc(2, "thread/start", model=self.model, modelProvider="openai", cwd=work, approvalPolicy="never",
                               ephemeral=True, sandbox="read-only", baseInstructions=INSTRUCTIONS)
-                if session.get("modelProvider", "openai") != "openai":
-                    raise PlannerError("Codex selected a different provider. No image sent.")
+                provider = session.get("modelProvider")
+                if not isinstance(provider, str) or provider != "openai":
+                    raise PlannerError("Codex did not explicitly select the OpenAI provider. No image sent.")
                 if session.get("model") != self.model:
                     raise PlannerError("Codex did not select " + self.model + ". No image sent. Check model access.")
                 if not rpc(3, "account/read", refreshToken=False).get("account"):

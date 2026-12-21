@@ -11,6 +11,12 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.6
+
+Approval updates motion indicators and locks conflicting controls immediately.
+Older status polls cannot override approval or STOP. Codex requests require an
+explicit OpenAI provider. Commissioned stop records label the immediate task snapshot.
+
 ## 0.1.5
 
 The dashboard offers GPT-6.3 Astra through signed-in Codex app-server first.
