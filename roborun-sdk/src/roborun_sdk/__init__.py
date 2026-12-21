@@ -19,7 +19,7 @@ checks the humanoid's signed replies.
 Importing this package performs no I/O.
 """
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 SDK_NAME = "roborun-sdk/" + __version__
 WIRE_VERSION = 1
 

@@ -11,6 +11,12 @@ Anything in it that is removed or changed is listed here under **Removed** or **
 Releases before 0.1.20261121012822 were put together from the source history and the release builds. Remember that
 `roborun upgrade` (or a release the hosted API no longer supports) changes the SDK your driver and your program run on.
 
+## 0.1.5
+
+The dashboard offers GPT-6.3 Astra through signed-in Codex app-server first.
+The station checks model identity before sharing and cancels requests on STOP.
+Local Qwen and compatible HTTP endpoints remain explicit options.
+
 ## 0.1.4
 
 Invalid model responses retain only safe diagnostics and a digest. T701 review stays read-only by default. A separately configured local station can accept on-site plan decisions and supervised rollout reviews.

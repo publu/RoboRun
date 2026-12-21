@@ -7,7 +7,14 @@ const data = ['jpeg','instruction','tools'];
 let base, session, caps, pending, current, lastFrame=0, stamp=0, busy=false, moving=false, modelReady=false, live=false;
 let contact=null, frameAge=0, stopping=false, stopEpoch=0;
 const agentStation=c=>c?.simulated===true||c?.simulated===false&&c.agent_review===true;
-const config=()=>({endpoint:$('endpoint').value, model:$('name').value, protocol:$('protocol').value});
+const isCodex=()=>$('protocol').value==='codex';
+const defaultModelId='gpt-6.3-astra';
+let verified='';
+$('astraModel').onclick=()=>{
+  $('protocol').value='codex';$('name').value=defaultModelId;
+  $('settings').oninput();
+};
+const config=()=>({endpoint:isCodex()?'':$('endpoint').value, model:$('name').value, protocol:$('protocol').value});
 $('localModel').onclick=()=>{
   $('endpoint').value='http://127.0.0.1:18080/v1/chat/completions';
   $('name').value='Qwen/Qwen3-VL-2B-Instruct';$('protocol').value='openai';
@@ -119,7 +126,10 @@ function controls(){
   $('approve').disabled=!live||!fresh||busy||moving||!pending||(caps?.commissioned&&(!ready||!$('onSite').checked));
   $('camera').disabled=busy||moving;
   for(const input of $('settings').elements)input.disabled=busy||moving;
-  $('localModel').disabled=busy||moving;
+  $('astraModel').disabled=$('localModel').disabled=busy||moving;
+  $('endpoint').disabled=isCodex()||busy||moving;
+  $('endpoint').required=!isCodex();
+  show('urlField',!isCodex());show('httpNote',!isCodex());show('codexNote',isCodex());
   $('consent').disabled=busy||!modelReady;
   const age=lastFrame?((performance.now()-lastFrame+frameAge)/1000).toFixed(1)+' s':'unavailable';
   const state=live?(fresh?'● Live':'Stale'):($('monitor').hidden?'Offline':'Read-only');
@@ -133,11 +143,14 @@ function clear(){
   controls();
 }
 function shareText(){
-  if(!$('name').value.trim()){
+  write('verifiedModel',verified?'Verified model · '+verified:'');
+  if(!verified){
     write('sharing','Configure a model first to preview what will be shared.');
     return;
   }
-  write('sharing',(caps.measurement_source==='fixture'?'Offline simulated owner':caps.simulated?'Simulation':'Physical')+' · Share one face-filtered or rendered JPEG from '+$('camera').value+', camera ID, instruction, tools, provenance and response format with '+$('name').value+' at '+$('endpoint').value+' per request this session.');
+  const source=caps.measurement_source==='fixture'?'Offline simulated owner':caps.simulated?'Simulation':'Physical';
+  const destination=isCodex()?'OpenAI via signed-in Codex app-server':$('endpoint').value;
+  write('sharing',source+' · Share one fresh JPEG from '+$('camera').value+', your instruction and tool definitions with '+verified+' ('+destination+') per request this session. Includes camera ID, provenance and response format.');
 }
 function setup(sim){
   show('setup',sim);show('custom',!sim);
@@ -149,32 +162,43 @@ $('own').onclick=()=>setup(false);
 $('robot').onclick=()=>{show('connect',$('connect').hidden||!live);if(!$('connect').hidden)discover();$('url').focus()};
 $('model').onclick=()=>{
   if(!live){show('connect',true);return}
-  $('config').open=true;$('endpoint').focus();
+  $('config').open=true;$(isCodex()?'name':'endpoint').focus();
 };
 async function check(){
-  modelReady=false;controls();pill('model','Checking');
+  const epoch=stopEpoch, station=generation;
+  busy=true;modelReady=false;verified='';controls();pill('model','Checking');
   try{
-    const m=await post('model/check',{},8000);
-    modelReady=m.status==='ready';
-  }finally{
-    pill('model',modelReady?'Ready':'Unavailable',modelReady);
+    const m=await post('model/check',{},isCodex()?40000:8000);
+    if(epoch!==stopEpoch||station!==generation)return;
+    modelReady=m.status==='ready'&&(!isCodex()||
+      (m.protocol==='codex'&&m.selected_model===$('name').value&&m.transport==='stdio'));
+    if(modelReady)verified=m.selected_model||m.model;
+    else notice(m.diagnostic||(isCodex()?'Check Codex sign-in and model access.':'Check the model ID and inference URL.'));
     $('config').open=!modelReady;
-    if(!modelReady) notice('Check the model ID, inference URL and model list endpoint, then Save & check.');
-    controls();
+  }finally{
+    busy=false;
+    if(station===generation){
+      pill('model',modelReady?'Ready · '+verified:'Unavailable',modelReady);
+      shareText();controls();
+    }
   }
 }
 $('settings').onsubmit=handle(async()=>{
   clear();modelReady=false;
-  await post('model',{endpoint:$('endpoint').value,model:$('name').value,protocol:$('protocol').value});
-  shareText();await check();
+  await post('model',config());
+  await check();
 });
-$('settings').oninput=()=>{clear();shareText();modelReady=false;pill('model','Unsaved');controls()};
+$('settings').oninput=()=>{
+  if(sharing||pending)post('consent',{cameras:[],data}).catch(()=>notice('Reconnect to confirm consent was cleared.'));
+  clear();verified='';modelReady=false;shareText();pill('model','Unsaved');controls();
+};
 $('consent').onchange=handle(async()=>{
+  const epoch=stopEpoch;
   const cameras=$('consent').checked?[$('camera').value]:[];
   clear();$('consent').checked=!!cameras.length;busy=true;controls();
   try{
     const c=await post('consent',{cameras,data,model:config(),simulated:caps.simulated});
-    sharing=$('consent').checked=c.cameras.includes($('camera').value);
+    sharing=$('consent').checked=epoch===stopEpoch&&c.cameras.includes($('camera').value);
   }finally{busy=false;$('consent').checked=sharing;controls()}
 });
 $('camera').onchange=handle(async()=>{
@@ -342,7 +366,8 @@ async function connect(){
     try{display(await api('runs/'+last))}catch{notice('Saved run unavailable on this station.')}
   }
   const m=await api('agent/model');
-  $('endpoint').value=m.endpoint||'';$('name').value=m.model||'';$('protocol').value=m.protocol||'openai';
+  $('endpoint').value=m.endpoint||'';$('name').value=m.model||defaultModelId;$('protocol').value=m.protocol||'codex';
+  verified='';controls();
   shareText();$('config').open=true;
   if(m.model)await check();
   else pill('model','Offline');
@@ -405,16 +430,22 @@ async function recent(){
   if(!runs.length)write('runs','No runs yet. Ask about the scene to start.');
 }
 async function ask(instruction,mode='task'){
+  const epoch=stopEpoch;
   if(!instruction.trim())throw Error('Enter an instruction.');
   busy=true;pending=null;show('decision',false);controls();write('answer','Waiting for the model…');
   try{
     const result=await post('ask',{instruction,mode,camera:$('camera').value},130000);
+    if(epoch!==stopEpoch)return;
     display({...result,mode},mode==='task');
     await recent();
   }catch(error){
+    if(epoch!==stopEpoch)return;
     write('answer','No current proposal. Check the model and try again.');
     const m=await api('agent/model');
-    if(m.status==='unavailable'){modelReady=false;pill('model','Unavailable');$('config').open=true}
+    if(m.status==='unavailable'){
+      clear();modelReady=false;verified='';shareText();pill('model','Unavailable');$('config').open=true;
+      if(m.diagnostic)throw Error(m.diagnostic);
+    }
     throw error;
   }finally{busy=false;$('consent').checked=sharing;controls()}
 }
@@ -446,7 +477,7 @@ $('stop').onclick=handle(async()=>{
     if(result.confirmed)moving=false;
     write('motion',result.local_aborted?'Review only':'Stopped');
     notice(result.message||'Stop confirmed. Renew sharing before asking again.');
-    if(result.local_aborted)write('answer',result.message);
+    if(result.local_aborted||busy)write('answer',result.message||'Request stopped.');
   }catch{
     write('motion','Stop unconfirmed');
     notice('STOP UNCONFIRMED. Use the physical emergency stop immediately.');

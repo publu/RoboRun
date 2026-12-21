@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 
+from .codex_app_server import CodexAppServer, PlannerError, PROVIDER
 from .vlm import ChatEndpoint
 
 FLAGS = dict(simulated=True, physical_accuracy_eligible=False)
@@ -176,6 +177,9 @@ class Agent:
             "model-" + hashlib.sha256(world.profile.encode()).hexdigest()[:16] + ".json"
         )
         self.model = json.loads(self.config.read_text()) if self.config.exists() else {}
+        self.selected_model = self.model.pop("selected_model", None)
+        self.model.pop("provider", None)
+        self.model_error = None
         self.status = "unchecked" if self.model else "unconfigured"
         self.session = None
         self.reset()
@@ -196,6 +200,9 @@ class Agent:
         self.invalidate()
 
     def invalidate(self, state="expired"):
+        if hasattr(self, "cancel"):
+            self.cancel.set()
+        self.cancel = threading.Event()
         if getattr(self, "pending", None):
             old = dict(self.pending[0], state=state)
             if state == "aborted":
@@ -212,7 +219,14 @@ class Agent:
             ).encode()
         ).hexdigest()
 
+    def identity(self):
+        protocol = self.model.get("protocol")
+        return dict(protocol=protocol, selected_model=self.selected_model,
+                    provider=PROVIDER if protocol == "codex" else self.model.get("endpoint"))
+
     def endpoint(self, config, timeout):
+        if config.get("protocol") == "codex":
+            return CodexAppServer(config["model"], timeout)
         url = config["endpoint"]
         key = (
             os.environ.get("ROBORUN_MODEL_KEY")
@@ -276,7 +290,9 @@ class Agent:
                     body_move=w.kind == "rover",
                 )
         if path == "/v1/agent/model":
-            return dict(self.model, status=self.status)
+            return dict(self.model, **self.identity(), status=self.status,
+                        transport="stdio" if self.model.get("protocol") == "codex" else "http",
+                        diagnostic=self.model_error)
         if path == "/v1/runs":
             runs = []
             for p in self.root.glob("*/run.json"):
@@ -288,6 +304,7 @@ class Agent:
                             for k in (
                                 "proposal",
                                 "parent_id",
+                                "protocol", "provider", "selected_model",
                                 "id",
                                 "created",
                                 "instruction",
@@ -329,6 +346,7 @@ class Agent:
         if b is None:
             return self.read(path)
         if path == "/v1/stop":
+            self.cancel.set()
             if getattr(w, "commissioned", False):
                 return w.stop()
             with w.lock:
@@ -361,12 +379,15 @@ class Agent:
                 self.session = None
                 return dict(disconnected=True)
             if op == "model":
+                if b.get("protocol") == "codex":
+                    b = dict(b, endpoint="")
                 if set(b) != {"protocol", "model", "endpoint"}:
                     raise ValueError
                 self.endpoint(b, 5)
                 self.reset()
                 save(self.config, b)
                 self.model = b
+                self.selected_model = self.model_error = None
                 self.status = "unchecked"
                 return self.read(path)
             if op == "consent":
@@ -380,9 +401,13 @@ class Agent:
                         or not self.model
                     ):
                         raise ValueError
-                    if not self.flags["simulated"] and (
-                        len(b["cameras"]) != 1 or b.get("model") != self.model
-                        or b.get("simulated") is not False or self.status != "ready"
+                    codex = self.model.get("protocol") == "codex"
+                    agreed = b.get("model")
+                    if codex and isinstance(agreed, dict):
+                        agreed = dict(agreed, endpoint="")
+                    if (codex or not self.flags["simulated"]) and (
+                        len(b["cameras"]) != 1 or agreed != self.model
+                        or b.get("simulated") is not self.flags["simulated"] or self.status != "ready"
                     ):
                         raise ValueError
                     self.consent = b["cameras"]
@@ -413,17 +438,27 @@ class Agent:
                 tools = schema(w)
             elif op != "model/check":
                 raise ValueError
-            token = self.token
-            endpoint = self.endpoint(self.model, 120 if op == "ask" else 5)
+            codex = self.model.get("protocol") == "codex"
+            token, cancel = self.token, self.cancel
+            endpoint = self.endpoint(self.model, 120 if op == "ask" else (30 if codex else 5))
         if op == "model/check":
+            error = None
             try:
-                ready = endpoint.raw({}, None, check=True)
-            except (RuntimeError, AttributeError):
+                ready = (endpoint.check(cancel)["selected_model"] == endpoint.model
+                         if codex else endpoint.raw({}, None, check=True))
+            except PlannerError as exc:
+                error, ready = str(exc), False
+            except (RuntimeError, AttributeError, InterruptedError):
                 ready = False
             with w.lock:
                 if token != self.token:
                     raise ValueError
                 self.status = "ready" if ready else "unavailable"
+                self.model_error = error
+                self.selected_model = self.model["model"] if ready else None
+                if not ready:
+                    self.reset()
+                save(self.config, dict(self.model, **self.identity()))
                 return self.read("/v1/agent/model")
         jpeg, stamp = w.frame(camera)
         with w.lock:
@@ -450,11 +485,15 @@ class Agent:
                 "Return a JSON object with a descriptive answer string and a null proposal."
             )
         try:
-            raw = endpoint.raw(context, jpeg)
-        except RuntimeError:
+            raw = endpoint.raw(context, jpeg, cancel=cancel) if codex else endpoint.raw(context, jpeg)
+        except InterruptedError:
+            raise ValueError("Request cancelled") from None
+        except RuntimeError as exc:
             with w.lock:
                 if token == self.token:
                     self.status = "unavailable"
+                    self.model_error = str(exc) if isinstance(exc, PlannerError) else None
+                    self.reset()
             raise
         with w.lock:
             if (
@@ -475,6 +514,7 @@ class Agent:
                 camera=camera,
                 instruction=b["instruction"],
                 model=self.model,
+                **self.identity(),
                 tools=tools,
                 raw=raw,
                 mode=mode,
@@ -579,6 +619,8 @@ class Agent:
                 created=time.time(),
                 profile=w.profile,
                 parent_id=parent["id"],
+                source="operator correction",
+                **{key: parent.get(key) for key in ("protocol", "provider", "selected_model")},
                 original=parent["proposal"],
                 instruction=parent["instruction"],
                 camera=camera,
@@ -598,6 +640,8 @@ class Agent:
             return self.stage(run)
 
     def stage(self, run):
+        if "protocol" not in run:
+            run.update(source="operator", protocol=None, provider=None, selected_model=None)
         deadline = time.monotonic() + 90
         if getattr(self.w, "commissioned", False):
             deadline = self.w.bind(run)

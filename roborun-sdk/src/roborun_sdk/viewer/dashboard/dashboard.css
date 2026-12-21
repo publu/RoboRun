@@ -66,7 +66,11 @@ pre,code{overflow-wrap:anywhere}
 #gate summary,.hint,#capture,#diagnosis,#recovery{font-size:14px}
 #diagnosis{white-space:pre-line;line-height:2}
 #capture{font:12px/1.6 monospace;color:var(--muted);margin:10px 0}
-#localModel{margin-top:12px}
+.model-options{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.model-options button{flex:1 1 220px}
+#verifiedModel{color:var(--mint);overflow-wrap:anywhere}
+#verifiedModel:empty{display:none}
+#model{white-space:normal;overflow-wrap:anywhere}
 #recovery li{margin-block:7px}
 #consent{margin-left:0}
 #answer{line-height:1.6}

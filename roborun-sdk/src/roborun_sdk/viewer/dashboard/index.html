@@ -21,11 +21,11 @@
 <div class="row"><button id="scan">Find stations</button><button id="sim" class="primary">Try in MuJoCo</button><button id="own">Connect my robot</button></div>
 <p class="hint">For physical review, run <code>roborun dashboard --t701</code> on the camera host with the SDK cameras extra. Motor control stays local.</p>
 <div id="setup" hidden><p>Install in a fresh Python 3.12 environment, then run the station and dashboard in separate terminals.</p>
-<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.4/roborun_station-0.1.4-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.4/roborun_sdk-0.1.4-py3-none-any.whl' mujoco==3.17.0
+<pre>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl 'roborun-sdk[sim,dataset] @ https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl' mujoco==3.17.0
 roborun sim <span id="kind">arm</span>
 roborun dashboard</pre>
 <label>Simulation <select id="world"><option>arm</option><option>rover</option></select></label></div>
-<p id="custom" hidden>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.4/roborun_station-0.1.4-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.4/roborun_sdk-0.1.4-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
+<p id="custom" hidden>Start your SDK project’s dashboard-compatible station. Enter its local address below. To serve this page locally, run <code>python -m pip install https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_station-0.1.5-py3-none-any.whl https://github.com/publu/RoboRun/releases/download/sdk-v0.1.5/roborun_sdk-0.1.5-py3-none-any.whl</code> then <code>roborun dashboard</code>.</p>
 <p hidden id="network">Allow Local Network Access in your browser’s site settings. Check the station URL and make sure the station is running, then retry.</p>
 <form id="station"><label>Station URL<input type="url" required id="url"></label><button class="primary">Connect</button></form>
 </section>
@@ -55,10 +55,16 @@ roborun dashboard</pre>
 <div id="inputs"></div><button>Request station preview</button></form>
 </section>
 <details id="config" open><summary>02 / Connect a model</summary>
-<button id="localModel">Use local Qwen3-VL-2B</button><form id="settings"><label>Protocol<select id="protocol"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
-<label>Full inference URL<input id="endpoint" type="url" required placeholder="http://127.0.0.1:18080/v1/chat/completions"></label>
+<div class="model-options">
+<button class="primary" id="astraModel">Codex app-server · GPT-6.3 Astra</button>
+<button id="localModel">Local offline Qwen3-VL-2B</button>
+</div>
+<form id="settings"><label>Protocol<select id="protocol"><option value="codex">Codex app-server · OpenAI</option><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
+<p id="codexNote">Proposal-only via signed-in Codex app-server (stdio). No shell, MCP tools, or motor access. Inference runs at OpenAI.</p>
+<label id="urlField" hidden>Full inference URL<input id="endpoint" type="url" disabled placeholder="http://127.0.0.1:18080/v1/chat/completions"></label>
 <label>Model ID<input id="name" required autocomplete="off"></label>
-<p>For authentication set ROBORUN_MODEL_ENDPOINT and ROBORUN_MODEL_KEY on the station. Never paste keys here.</p>
+<p id="verifiedModel"></p>
+<p id="httpNote" hidden>For authentication set ROBORUN_MODEL_ENDPOINT and ROBORUN_MODEL_KEY on the station. Never paste keys here.</p>
 <button>Save &amp; check</button></form></details>
 <section><small>03 / Task</small>
 <label class="share"><input type="checkbox" id="consent"><span id="sharing"></span></label>
